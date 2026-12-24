@@ -8,6 +8,7 @@ function fondoMapa(mp) {
     try { if (g) mp.removeLayer(g); } catch (e) { /* no llegó a dibujarse */ }
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp);
   };
+  mp.on('unload', () => { cambiado = true; });
   mp.setMaxZoom(19);
   try {
     g = L.maplibreGL({ style: 'estilo.json?v=1', attributionControl: false }).addTo(mp);

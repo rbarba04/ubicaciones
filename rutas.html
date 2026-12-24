@@ -9,7 +9,11 @@
 <title>Armar rutas</title>
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="maplibre-gl.css">
 <script src="leaflet.js"></script>
+<script src="maplibre-gl.js"></script>
+<script src="leaflet-maplibre-gl.js"></script>
+<script src="fondo.js?v=2"></script>
 <script src="pantalla.js?v=3"></script>
 <script src="rutas.js"></script>
 <style>
@@ -167,14 +171,16 @@ function mover(L, a) {
   const y = scrollY; L.forEach(s => { P.rutas = P.rutas.map(r => r.includes(s) ? R.ordenar(r.filter(z => z !== s)) : r); P.fuera = P.fuera.filter(z => z !== s); if (a < 0) P.fuera.push(s); else P.rutas[a] = R.ordenar(R.insertar(P.rutas[a], s)); });
   pinta(); scrollTo(0, y);
 }
+let mpAnt;
 function mapa() {
-  const mp = L.map('mp').setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp); pantallaCompleta(mp);
+  if (mpAnt) mpAnt.remove(); // cada fondo ocupa memoria gráfica: se libera antes de volver a dibujar
+  const mp = mpAnt = L.map('mp').setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false);
+  fondoMapa(mp); pantallaCompleta(mp);
   const todo = [R.ALMACEN]; L.marker(R.ALMACEN, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: '<span style="background:#000">A</span>' }), zIndexOffset: 900 }).bindPopup('Almacén').addTo(mp);
   P.rutas.forEach((r, k) => { if (!r.length) return; const c = COL[k % COL.length];
-    L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 3, opacity: .75 }).addTo(mp);
+    L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 4, opacity: .85 }).addTo(mp);
     r.forEach((s, i) => { todo.push(s.p); L.marker(s.p, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: `<span style="background:${c}">${i + 1}</span>` }) }).bindPopup(`<b>${i + 1}. ${esc(s.docs[0].cliente)}</b><br>${esc(s.docs[0].dir)}<br>${esc(P.K[k].chofer)}${s.tipo === 'exacta' ? '' : '<br>Punto aproximado'}`).addTo(mp); }); });
-  mp.fitBounds(todo, { padding: [25, 25] });
+  mp.fitBounds(todo, { padding: [25, 25], animate: false });
 }
 const estado = d => d.arrastre ? 'EN RUTA / REPROG' : 'EN RUTA';
 
