@@ -11,6 +11,7 @@
 <meta name="apple-mobile-web-app-title" content="Despacho">
 <title>Publicar despacho</title>
 <link rel="stylesheet" href="base.css">
+<script src="rutas.js"></script>
 </head>
 <body>
 <main id="m" aria-live="polite"><p class="sub">Cargando…</p></main>
@@ -27,39 +28,14 @@ async function api(o) {
 const fechaTxt = f => { const [a, b, c] = f.split('-').map(Number); return new Date(a, b - 1, c).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }); };
 const V = h.get('v') || '';
 let buf = null, D = null, sel = null, choferes = [], pub = {};
-const T = v => v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
-
-/** Lee la hoja del día: un bloque por camión, desde "CHOFER:" hasta "PENDIENTES". */
-function leerHoja(filas) {
-  const cam = []; let c = null, pend = 0, enPend = false;
-  for (const f of filas) {
-    const x = f.map(T), ch = x.find(v => /^CHOFER\s*:/i.test(v));
-    if (ch || x.some(v => /DESPACHO SAGA/i.test(v))) {
-      enPend = false; const t = (ch || '').replace(/^CHOFER\s*:\s*/i, '');
-      c = { chofer: t.replace(/[\d\-–\s]+$/, '').trim(), celular: (t.match(/\d/g) || []).join('').slice(-9), placa: x.find(v => /^[A-Z0-9]{3}[ -]?\d{3}$/i.test(v)) || '', aux: [], paradas: [] };
-      cam.push(c);
-    }
-    const a = x.find(v => /^AUXILIAR\s*:/i.test(v)); if (a && c) c.aux.push(a.replace(/^AUXILIAR\s*:\s*/i, ''));
-    if (ch || a) continue;
-    if (/^PENDIENTE/i.test(x[0])) { enPend = true; c = null; continue; }
-    if (!x[0] || !x[1] || /^CLIENTES?$/i.test(x[0]) || /DESPACHO SAGA/i.test(x.join(' '))) { if (/^CLIENTES?$/i.test(x[0])) cols = x.map(v => v.toUpperCase()); continue; }
-    if (enPend) { pend++; continue; }
-    if (!c) continue;
-    const g = (...n) => { const i = cols.findIndex(v => n.includes(v)); return i < 0 ? '' : x[i] || ''; };
-    const s = { cliente: x[0], dir: x[1], vend: g('VENDEDOR'), status: g('STATUS', 'ESTATUS'), docs: g('# DOC'), vuelta: g('VUELTAS').toUpperCase() };
-    const y = c.paradas.find(p => p.cliente === s.cliente && p.dir === s.dir && p.vuelta === s.vuelta);
-    if (y) { if (s.docs) y.docs += ', ' + s.docs; } else c.paradas.push(s);
-  }
-  return { camiones: cam.filter(k => k.paradas.length).map(k => ({ ...k, auxiliar: k.aux.join(' / '), aux: undefined })), pend };
-}
-let cols = [];
-const fechaHoja = n => { const x = /^\D*(\d{1,2})-(\d{1,2})-(\d{2,4})/.exec(n.trim()); return x && +x[2] <= 12 && +x[1] <= 31 ? (x[3].length === 2 ? '20' + x[3] : x[3]) + '-' + x[2].padStart(2, '0') + '-' + x[1].padStart(2, '0') : ''; };
+const { leerHoja, fechaHoja } = Rutas;
 
 function inicio(msg) {
   const p = Object.keys(pub).sort().reverse()[0];
   m.innerHTML = `<h1>Publicar despacho</h1><p class="sub">${p ? 'Último publicado: ' + esc(fechaTxt(p)) + ' (' + pub[p] + ' paradas)' : 'Aún no hay despachos publicados.'}</p>
   ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
-  <label for="f">1. Elige el Excel de rutas</label><input type="file" id="f" accept=".xlsx,.xlsm,.xls" style="width:100%;font:inherit"><div id="r"></div>
+  <div class="caja"><b>¿Todavía no hay rutas?</b><p class="sub">Sube los pedidos y la página propone qué lleva cada camión y en qué orden.</p><a class="btn pri" href="rutas.html#v=${encodeURIComponent(V)}">Armar rutas</a></div>
+  <h2>Publicar rutas ya hechas en Excel</h2><label for="f">1. Elige el Excel de rutas</label><input type="file" id="f" accept=".xlsx,.xlsm,.xls" style="width:100%;font:inherit"><div id="r"></div>
   ${choferes.length ? `<h2>Enlaces de los choferes</h2>${choferes.map((c, i) => `<div class="caja"><b>${esc(c.chofer)}</b><div class="dos"><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Este es tu enlace personal para ver tus entregas de cada día: ' + url(c) + ' Guárdalo en la pantalla de inicio de tu celular y no lo reenvíes.')}">Enviar por WhatsApp</a><button class="btn" data-c="${i}">Copiar enlace</button></div></div>`).join('')}` : ''}`;
   m.querySelector('#f').onchange = abrir;
   m.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(url(choferes[b.dataset.c])); b.textContent = 'Copiado'; } catch (e) { prompt('Copia el enlace:', url(choferes[b.dataset.c])); } });

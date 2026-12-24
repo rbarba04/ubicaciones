@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#f4f5f7">
+<title>Armar rutas</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<script src="pantalla.js"></script>
+<script src="rutas.js"></script>
+<style>
+main{max-width:1080px}
+.fila{display:grid;grid-template-columns:28px minmax(90px,1.4fr) minmax(90px,1fr) 84px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.fila input[type=checkbox]{width:22px;height:22px}.fila input:not([type=checkbox]){width:100%;font:inherit;padding:8px 9px;border:1px solid #c5ccd5;border-radius:9px;background:var(--card);color:var(--ink);min-width:0}
+.cab{font-size:13px;font-weight:600;color:var(--muted)}
+#mp{height:min(60vh,520px);border:1px solid var(--line);border-radius:12px;margin-top:12px;z-index:0}
+.cams{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px;align-items:start}
+.cams .caja{min-width:0}.cams h3{margin:0;font-size:16px}.cams h3 i{display:inline-block;width:14px;height:14px;border-radius:50%;margin-right:7px;vertical-align:-1px}
+ol{list-style:none;margin:8px 0 0;padding:0}ol li{display:grid;grid-template-columns:26px 1fr;gap:6px;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+ol li b{overflow-wrap:anywhere}ol li .sub{margin:0;font-size:13px;overflow-wrap:anywhere}ol .n{width:24px;height:24px;border-radius:50%;color:#fff;font:700 12px/24px system-ui;text-align:center}
+.et{display:inline-block;font-size:12px;font-weight:600;border-radius:7px;padding:2px 7px;margin:4px 4px 0 0;background:#e8ebef;color:#38424e}.et.a{background:#fff4d9;color:#5f4100}.et.r{background:#fde8e5;color:#8a2219}
+ol select{padding:7px 8px;font-size:14px;margin-top:6px}
+.num{background:none;border:0}.num span{display:block;width:22px;height:22px;border-radius:50%;color:#fff;font:700 11px/20px system-ui;text-align:center;border:1.5px solid #fff;box-shadow:0 0 2px rgba(0,0,0,.6)}
+input[type=date]{width:100%;font:inherit;padding:11px 14px;border:1px solid #c5ccd5;border-radius:12px;background:var(--card);color:var(--ink)}
+</style>
+</head>
+<body>
+<main id="m"><p class="sub">Cargando…</p></main>
+<script>
+'use strict';
+const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG07qnBIFIuvES3VGcXPW4nyHuDOaitNLOAlwoyinUoyqwvTzSHHAfAakCRWzup/exec';
+const m = document.getElementById('m'), V = new URLSearchParams(location.hash.slice(1)).get('v') || '', R = Rutas;
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'), $ = i => document.getElementById(i);
+async function api(o) {
+  const ct = new AbortController(), t = setTimeout(() => ct.abort(), 60000);
+  try { const r = await fetch(API, { method: 'POST', body: JSON.stringify(o), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+const COL = ['#1f63c4', '#e07b00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#00839a', '#d6409f', '#6b5a00', '#5b6673', '#1c2430'];
+const fechaTxt = f => { const [a, b, c] = f.split('-').map(Number); return new Date(a, b - 1, c).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }); };
+const ddmm = f => f.split('-').reverse().join('-'), filas = w => XLSX.utils.sheet_to_json(w, { header: 1, raw: false, defval: '' });
+const guardado = () => { try { return JSON.parse(localStorage.getItem('camiones') || '[]'); } catch (e) { return []; } };
+let arch = [], cams = guardado(), P = null, publicados = {};
+
+// Siguiente día de despacho (sin domingos), en hora de Lima.
+const manana = () => { const d = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' }) + 'T12:00:00Z'); do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0); return d.toISOString().slice(0, 10); };
+
+function inicio() {
+  m.innerHTML = `<a class="volver" href="despacho.html#v=${encodeURIComponent(V)}">‹ Publicar despacho</a><h1>Armar rutas</h1>
+  <label for="d">1. Día de despacho</label><input type="date" id="d" value="${manana()}">
+  <label for="f">2. Sube los pedidos</label><p class="sub">El reporte del sistema de cada empresa y el Excel de rutas del almacén. Del Excel se toman los pendientes y reprogramados, y la lista de camiones. Puedes elegir varios archivos a la vez.</p>
+  <input type="file" id="f" multiple accept=".xlsx,.xlsm,.xls" style="width:100%;font:inherit"><div id="l" aria-live="polite"></div>
+  <div id="c"></div><div id="r" aria-live="polite"></div>`;
+  $('f').onchange = leer; $('d').onchange = resumen; $('c').addEventListener('change', tomarCams); pintaCams();
+}
+
+async function leer(e) {
+  const l = $('l'); l.innerHTML = '<p class="sub">Leyendo…</p>'; $('r').innerHTML = ''; P = null; const malos = [];
+  try { await lib(); } catch (x) { l.innerHTML = '<div class="aviso mal">No se pudo cargar el lector de Excel. Recarga la página.</div>'; return; }
+  for (const f of e.target.files) {
+    arch = arch.filter(a => a.n !== f.name);
+    try {
+      const b = await f.arrayBuffer(), hs = XLSX.read(b, { bookSheets: true }).SheetNames, dias = hs.filter(R.fechaHoja);
+      if (dias.length) { const u = dias.map(n => [R.fechaHoja(n), n]).sort().slice(-20); arch.push({ n: f.name, dias: u, wb: XLSX.read(b, { sheets: u.map(x => x[1]) }).Sheets }); continue; }
+      const s = R.leerSistema(filas(XLSX.read(b, { sheets: [hs[0]] }).Sheets[hs[0]]));
+      if (s) arch.push({ n: f.name, sis: s }); else malos.push(f.name);
+    } catch (x) { malos.push(f.name); }
+  }
+  e.target.value = ''; resumen(malos);
+}
+
+/** Junta los pedidos del día: sistema + (hoja de ese día completa, o pendientes y reprogramados de la última hoja anterior). */
+function resumen(malos) {
+  const l = $('l'), f = $('d').value; $('r').innerHTML = ''; P = null; if (!arch.length && !(malos && malos.length)) return;
+  const docs = [], linea = []; let recientes = null;
+  arch.forEach(a => {
+    if (a.sis) { docs.push(...a.sis); linea.push([a, `${a.sis.length} pedidos del sistema`]); return; }
+    const o = a.dias, hoja = n => R.leerHoja(filas(a.wb[n]));
+    const ig = o.find(x => x[0] === f), an = o.filter(x => x[0] < f).pop(), u = ig || an;
+    if (!u) { linea.push([a, 'no tiene hojas de esa fecha ni de los días anteriores']); return; }
+    const H = hoja(u[1]); if (!a.vistas) a.vistas = o.slice(-12).map(x => hoja(x[1])); recientes = { act: H.camiones, todas: a.vistas };
+    const repro = d => /REPROG|PENDIENTE/i.test(d.status), todo = H.camiones.flatMap(c => c.filas), q = (ig ? todo : todo.filter(repro)).map(d => ({ ...d, arrastre: repro(d) }));
+    const pe = H.pendientes.map(d => ({ ...d, arrastre: !ig || repro(d) && /REPROG/i.test(d.status) }));
+    docs.push(...q, ...pe); linea.push([a, ig ? `hoja del ${u[1]}: ${q.length} documentos en ruta y ${pe.length} pendientes` : `pendientes y reprogramados del ${u[1]}: ${q.length + pe.length} documentos`]);
+  });
+  // El mismo documento puede venir en los dos archivos: manda el que está arrastrado.
+  const u = new Map(); docs.forEach(d => { const k = R.N(d.docs) + '|' + R.N(d.cliente), y = u.get(k); if (!d.docs) u.set(Symbol(), d); else if (!y || d.arrastre) u.set(k, d); });
+  P = { fecha: f, docs: [...u.values()] };
+  l.innerHTML = `${(malos && malos.length ? malos : []).map(n => `<div class="aviso mal">No reconozco "${esc(n)}". Debe ser el reporte de despacho del sistema o el Excel de rutas.</div>`).join('')}
+  ${linea.map(([a, t]) => `<p style="margin:8px 0;font-size:14px"><b>${esc(a.n)}</b><br>${esc(t)} · <button class="volver" style="padding:0;font-size:14px;min-height:32px" data-q="${esc(a.n)}">Quitar</button></p>`).join('')}
+  ${arch.length && !arch.some(a => a.sis) ? '<div class="aviso">Falta el reporte del sistema con los pedidos nuevos.</div>' : ''}`;
+  l.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { arch = arch.filter(a => a.n !== b.dataset.q); l.innerHTML = ''; resumen(); });
+  if (recientes) {
+    const act = new Set(recientes.act.map(c => c.chofer)), por = new Map(cams.map(c => [c.chofer, c]));
+    recientes.todas.concat({ camiones: recientes.act }).forEach(h => h.camiones.forEach(c => { if (c.chofer) { const y = por.get(c.chofer) || {}; por.set(c.chofer, { chofer: c.chofer, celular: c.celular || y.celular || '', placa: c.placa || y.placa || '', auxiliar: c.auxiliar, tope: y.tope || '' }); } }));
+    cams = [...por.values()].map(c => ({ ...c, va: act.has(c.chofer) })).sort((a, b) => b.va - a.va);
+  }
+  pintaCams();
+}
+
+function pintaCams() {
+  $('c').innerHTML = `<h2>3. Camiones disponibles</h2><p class="sub">Marca los que salen y corrige la placa si cambió. "Máx." es el máximo de paradas; vacío reparte parejo.</p>
+  <div class="fila cab"><span></span><span>Chofer</span><span>Placa</span><span>Máx.</span></div>
+  ${cams.map((c, i) => `<div class="fila" data-i="${i}"><input type="checkbox" data-k="va" ${c.va ? 'checked' : ''} aria-label="Sale ${esc(c.chofer)}"><input data-k="chofer" value="${esc(c.chofer)}" aria-label="Chofer"><input data-k="placa" value="${esc(c.placa)}" aria-label="Placa"><input data-k="tope" type="number" min="1" max="60" inputmode="numeric" value="${esc(c.tope)}" aria-label="Máximo de paradas"></div>`).join('')}
+  <div class="dos"><button class="btn" id="mas">Agregar camión</button><button class="btn pri" id="go" ${P && P.docs.length ? '' : 'disabled'}>Proponer rutas</button></div>`;
+  $('mas').onclick = () => { cams.push({ chofer: '', celular: '', placa: '', auxiliar: '', tope: '', va: true }); pintaCams(); };
+  $('go').onclick = proponer;
+}
+function tomarCams(e) {
+  const f = e.target.closest('[data-i]'); if (!f) return; const k = e.target.dataset.k, c = cams[f.dataset.i];
+  c[k] = k === 'va' ? e.target.checked : k === 'tope' ? Math.max(0, parseInt(e.target.value, 10) || 0) || '' : e.target.value.trim().toUpperCase();
+  try { localStorage.setItem('camiones', JSON.stringify(cams)); } catch (x) {}
+}
+
+async function proponer() {
+  const r = $('r'), K = cams.filter(c => c.va), n = K.map(c => c.chofer);
+  const mal = t => { r.innerHTML = `<div class="aviso mal">${t}</div>`; };
+  if (!K.length) return mal('Marca al menos un camión.');
+  if (n.some(x => !x) || new Set(n).size !== n.length) return mal('Cada camión marcado necesita un chofer distinto.');
+  $('go').disabled = true; r.innerHTML = '<p class="sub">Buscando las ubicaciones y armando las rutas…</p>';
+  try {
+    const u = await api({ a: 'ubicar', v: V, items: P.docs.map(d => ({ cliente: d.cliente, dir: d.dir })) });
+    if (!u.ok) return mal(esc(u.error));
+    const S = R.agrupar(P.docs, u.items, u.zonas, P.fecha), par = Math.ceil(S.length / K.length) + 2;
+    await new Promise(x => setTimeout(x, 30));
+    const x = R.armar(S, K.map(c => c.tope || par));
+    P.K = K.map(c => ({ ...c })); P.rutas = x.rutas; P.fuera = x.fuera; P.S = S; pinta();
+    $('r').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { mal('No se pudo armar la propuesta. Verifica tu internet y vuelve a intentar.'); }
+  finally { $('go').disabled = false; }
+}
+
+const DESVIO = 8;
+function etiquetas(s, ruta) {
+  const t = [];
+  if (s.arrastre) t.push('<span class="et">Reprogramado o pendiente</span>');
+  if (s.fuera) { const k = ruta ? R.desvio(ruta, s) : 0, d = s.toca.map(i => R.DIAS[i]).join(' o '); t.push(`<span class="et ${k >= DESVIO ? 'r' : 'a'}">Fuera de día${d ? ': le toca ' + d : ''}${k >= DESVIO ? `. Desvía ${Math.round(k)} km` : ''}</span>`); }
+  if (s.tipo === 'zona') t.push('<span class="et a">Ubicación aproximada</span>');
+  if (s.tipo === 'nada') t.push('<span class="et r">Distrito no reconocido</span>');
+  return t.join('');
+}
+const item = (s, i, k) => `<li>${k < 0 ? '<span></span>' : `<span class="n" style="background:${COL[k % COL.length]}">${i + 1}</span>`}<div><b>${esc(s.tipo === 'provincia' ? 'Agencias (provincia)' : s.docs[0].cliente)}</b>${s.tipo === 'provincia' || new Set(s.docs.map(d => d.cliente)).size > 1 ? `<p class="sub">${[...new Set(s.docs.map(d => d.cliente))].map(esc).join(' · ')}</p>` : ''}
+  <p class="sub">${esc(s.tipo === 'provincia' ? 'Punto referencial en La Victoria' : s.docs[0].dir)}</p><p class="sub">Doc. ${s.docs.map(d => esc(d.docs || 's/n')).join(', ')}</p>${etiquetas(s, k < 0 ? null : P.rutas[k])}
+  <select data-s="${P.S.indexOf(s)}" aria-label="Camión de ${esc(s.docs[0].cliente)}"><option value="-1" ${k < 0 ? 'selected' : ''}>Dejar pendiente</option>${P.K.map((c, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(c.chofer)}</option>`).join('')}</select></div></li>`;
+
+function pinta() {
+  const E = P.rutas.flat(), con = E.filter(s => s.tipo !== 'provincia'), dia = con.filter(s => s.enDia).length, des = P.rutas.flatMap(r => r.filter(s => s.fuera && R.desvio(r, s) >= DESVIO)), apx = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length;
+  $('r').innerHTML = `<h2>Propuesta para el ${esc(fechaTxt(P.fecha))}</h2>
+  <p class="sub">${E.length} paradas · ${P.rutas.filter(r => r.length).length} camiones · unos ${Math.round(P.rutas.reduce((a, r) => a + R.km(r), 0))} km en total · ${con.length ? Math.round(dia / con.length * 100) : 0}% en su día según el cuadro</p>
+  ${apx ? `<div class="aviso">${apx} de ${E.length} paradas usan un punto aproximado de su distrito, porque todavía no tienen ubicación. Revisa su orden.</div>` : ''}
+  ${des.length ? `<div class="aviso">${des.length} ${des.length === 1 ? 'parada está' : 'paradas están'} fuera de día y ${des.length === 1 ? 'desvía' : 'desvían'} ${DESVIO} km o más. Están marcadas en rojo. <button class="btn" id="dj">Dejarlas pendientes para su día</button></div>` : ''}
+  <div id="mp"></div>
+  <div class="cams">${P.K.map((c, k) => `<section class="caja"><h3><i style="background:${COL[k % COL.length]}"></i>${esc(c.chofer)}</h3><p class="sub">${esc(c.placa || 'Sin placa')} · ${P.rutas[k].length} paradas · unos ${Math.round(R.km(P.rutas[k]))} km</p><ol>${P.rutas[k].map((s, i) => item(s, i, k)).join('') || '<li><span></span><span class="sub">No hace falta este camión.</span></li>'}</ol></section>`).join('')}
+  ${P.fuera.length ? `<section class="caja"><h3>Quedan pendientes</h3><p class="sub">${P.fuera.length} paradas. No se publican.</p><ol>${P.fuera.map((s, i) => item(s, i, -1)).join('')}</ol></section>` : ''}</div>
+  <div id="av"></div><div class="dos"><button class="btn" id="xl">Descargar Excel</button><button class="btn pri" id="pb" ${E.length ? '' : 'disabled'}>Publicar para los choferes</button></div>
+  <p class="sub">Los km son estimados en línea recta más 35%. La propuesta no considera el peso ni los horarios de recepción.</p>`;
+  $('r').querySelectorAll('select[data-s]').forEach(x => x.onchange = () => mover([P.S[x.dataset.s]], +x.value));
+  if ($('dj')) $('dj').onclick = () => mover(des, -1);
+  $('xl').onclick = excel; $('pb').onclick = publicar; mapa();
+}
+function mover(L, a) {
+  const y = scrollY; L.forEach(s => { P.rutas = P.rutas.map(r => r.includes(s) ? R.ordenar(r.filter(z => z !== s)) : r); P.fuera = P.fuera.filter(z => z !== s); if (a < 0) P.fuera.push(s); else P.rutas[a] = R.ordenar(R.insertar(P.rutas[a], s)); });
+  pinta(); scrollTo(0, y);
+}
+function mapa() {
+  const mp = L.map('mp').setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp); pantallaCompleta(mp);
+  const todo = [R.ALMACEN]; L.marker(R.ALMACEN, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: '<span style="background:#000">A</span>' }), zIndexOffset: 900 }).bindPopup('Almacén').addTo(mp);
+  P.rutas.forEach((r, k) => { if (!r.length) return; const c = COL[k % COL.length];
+    L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 3, opacity: .75 }).addTo(mp);
+    r.forEach((s, i) => { todo.push(s.p); L.marker(s.p, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: `<span style="background:${c}">${i + 1}</span>` }) }).bindPopup(`<b>${i + 1}. ${esc(s.docs[0].cliente)}</b><br>${esc(s.docs[0].dir)}<br>${esc(P.K[k].chofer)}${s.tipo === 'exacta' ? '' : '<br>Punto aproximado'}`).addTo(mp); }); });
+  mp.fitBounds(todo, { padding: [25, 25] });
+}
+const estado = d => d.arrastre ? 'EN RUTA / REPROG' : 'EN RUTA';
+
+/** Hoja con el mismo formato del almacén, para seguir llevando el STATUS. */
+function excel() {
+  const A = [], cab = ['CLIENTES', 'RUTA', 'VENDEDOR', 'STATUS', 'PDE', '# DOC', 'VUELTAS'], f = (d, s, v) => [d.cliente, d.dir, d.vend, s, d.pde || '', d.docs, v];
+  P.K.forEach((c, k) => { if (!P.rutas[k].length) return; const x = String(c.auxiliar || '').split(' / ').filter(Boolean);
+    A.push([ddmm(P.fecha), 'DESPACHO SAGA CORP / SAGA DIS', 'CHOFER: ' + c.chofer + (c.celular ? ' - ' + c.celular : ''), 'AUXILIAR: ' + (x[0] || ''), '', '', c.placa]);
+    x.slice(1).forEach(y => A.push(['', '', '', 'AUXILIAR: ' + y])); A.push(cab);
+    P.rutas[k].forEach(s => s.docs.forEach(d => A.push(f(d, estado(d), 'PRIMERA')))); A.push([], []); });
+  A.push(['PENDIENTES ' + ddmm(P.fecha).replace(/-/g, '/')], cab); P.fuera.forEach(s => s.docs.forEach(d => A.push(f(d, d.arrastre ? 'PENDIENTE / REPROG' : 'PENDIENTE', ''))));
+  const w = XLSX.utils.aoa_to_sheet(A); w['!cols'] = [42, 70, 38, 24, 10, 12, 12].map(wch => ({ wch }));
+  const b = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(b, w, ddmm(P.fecha)); XLSX.writeFile(b, 'Rutas ' + ddmm(P.fecha) + '.xlsx');
+}
+async function publicar(e) {
+  const b = e.target, av = $('av');
+  if (publicados[P.fecha] && !b.dataset.si) { b.dataset.si = 1; b.textContent = 'Sí, reemplazar'; av.innerHTML = '<div class="aviso">Ya hay un despacho publicado para ese día. Si continúas, se reemplaza.</div>'; return; }
+  b.disabled = true; b.textContent = 'Publicando…';
+  const cam = P.K.map((c, k) => ({ chofer: c.chofer, celular: c.celular, placa: c.placa, auxiliar: c.auxiliar, paradas: P.rutas[k].flatMap(s => {
+    const o = new Map(); s.docs.forEach(d => { const q = R.N(d.cliente) + '|' + R.N(d.dir), y = o.get(q); if (y) y.docs += ', ' + d.docs; else o.set(q, { cliente: d.cliente, dir: d.dir, vend: d.vend, docs: d.docs, vuelta: 'PRIMERA', status: estado(d) }); }); return [...o.values()]; }) })).filter(c => c.paradas.length);
+  let r; try { r = await api({ a: 'despacho', v: V, fecha: P.fecha, camiones: cam }); } catch (x) { r = { error: 'No hubo respuesta. Vuelve a publicar: no se duplica.' }; }
+  b.disabled = false; b.textContent = 'Publicar para los choferes'; delete b.dataset.si;
+  if (r.ok) publicados[P.fecha] = 1;
+  av.innerHTML = r.ok ? `<div class="aviso bien">Publicado para el ${esc(fechaTxt(P.fecha))}. Cada chofer ya puede ver sus paradas en su enlace. Descarga también el Excel para llevar el estado de las entregas.</div>` : `<div class="aviso mal">${esc(r.error)}</div>`;
+}
+(async () => {
+  if (!V) { m.innerHTML = '<div class="aviso mal">Abre esta página con el enlace de despacho.</div>'; return; }
+  try { const r = await api({ a: 'oficina', v: V }); if (!r.ok) { m.innerHTML = `<div class="aviso mal">${esc(r.error)}</div>`; return; } publicados = r.publicados; if (!cams.length) cams = r.choferes.map(c => ({ chofer: c.chofer, celular: c.cel, placa: '', auxiliar: '', tope: '', va: false })); inicio(); }
+  catch (e) { m.innerHTML = '<div class="aviso mal">No hay conexión. Recarga la página.</div>'; }
+})();
+</script>
+</body>
+</html>
