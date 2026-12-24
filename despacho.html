@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#f4f5f7">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Despacho">
+<title>Publicar despacho</title>
+<link rel="stylesheet" href="base.css">
+</head>
+<body>
+<main id="m" aria-live="polite"><p class="sub">Cargando…</p></main>
+<script>
+'use strict';
+const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG07qnBIFIuvES3VGcXPW4nyHuDOaitNLOAlwoyinUoyqwvTzSHHAfAakCRWzup/exec';
+const m = document.getElementById('m'), h = new URLSearchParams(location.hash.slice(1));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+async function api(o) {
+  const ct = new AbortController(), t = setTimeout(() => ct.abort(), 60000);
+  try { const r = await fetch(API, { method: 'POST', body: JSON.stringify(o), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const fechaTxt = f => { const [a, b, c] = f.split('-').map(Number); return new Date(a, b - 1, c).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }); };
+const V = h.get('v') || '';
+let buf = null, D = null, sel = null, choferes = [], pub = {};
+const T = v => v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
+
+/** Lee la hoja del día: un bloque por camión, desde "CHOFER:" hasta "PENDIENTES". */
+function leerHoja(filas) {
+  const cam = []; let c = null, pend = 0, enPend = false;
+  for (const f of filas) {
+    const x = f.map(T), ch = x.find(v => /^CHOFER\s*:/i.test(v));
+    if (ch || x.some(v => /DESPACHO SAGA/i.test(v))) {
+      enPend = false; const t = (ch || '').replace(/^CHOFER\s*:\s*/i, '');
+      c = { chofer: t.replace(/[\d\-–\s]+$/, '').trim(), celular: (t.match(/\d/g) || []).join('').slice(-9), placa: x.find(v => /^[A-Z0-9]{3}[ -]?\d{3}$/i.test(v)) || '', aux: [], paradas: [] };
+      cam.push(c);
+    }
+    const a = x.find(v => /^AUXILIAR\s*:/i.test(v)); if (a && c) c.aux.push(a.replace(/^AUXILIAR\s*:\s*/i, ''));
+    if (ch || a) continue;
+    if (/^PENDIENTE/i.test(x[0])) { enPend = true; c = null; continue; }
+    if (!x[0] || !x[1] || /^CLIENTES?$/i.test(x[0]) || /DESPACHO SAGA/i.test(x.join(' '))) { if (/^CLIENTES?$/i.test(x[0])) cols = x.map(v => v.toUpperCase()); continue; }
+    if (enPend) { pend++; continue; }
+    if (!c) continue;
+    const g = (...n) => { const i = cols.findIndex(v => n.includes(v)); return i < 0 ? '' : x[i] || ''; };
+    const s = { cliente: x[0], dir: x[1], vend: g('VENDEDOR'), status: g('STATUS', 'ESTATUS'), docs: g('# DOC'), vuelta: g('VUELTAS').toUpperCase() };
+    const y = c.paradas.find(p => p.cliente === s.cliente && p.dir === s.dir && p.vuelta === s.vuelta);
+    if (y) { if (s.docs) y.docs += ', ' + s.docs; } else c.paradas.push(s);
+  }
+  return { camiones: cam.filter(k => k.paradas.length).map(k => ({ ...k, auxiliar: k.aux.join(' / '), aux: undefined })), pend };
+}
+let cols = [];
+const fechaHoja = n => { const x = /^\D*(\d{1,2})-(\d{1,2})-(\d{2,4})/.exec(n.trim()); return x && +x[2] <= 12 && +x[1] <= 31 ? (x[3].length === 2 ? '20' + x[3] : x[3]) + '-' + x[2].padStart(2, '0') + '-' + x[1].padStart(2, '0') : ''; };
+
+function inicio(msg) {
+  const p = Object.keys(pub).sort().reverse()[0];
+  m.innerHTML = `<h1>Publicar despacho</h1><p class="sub">${p ? 'Último publicado: ' + esc(fechaTxt(p)) + ' (' + pub[p] + ' paradas)' : 'Aún no hay despachos publicados.'}</p>
+  ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
+  <label for="f">1. Elige el Excel de rutas</label><input type="file" id="f" accept=".xlsx,.xlsm,.xls" style="width:100%;font:inherit"><div id="r"></div>
+  ${choferes.length ? `<h2>Enlaces de los choferes</h2>${choferes.map((c, i) => `<div class="caja"><b>${esc(c.chofer)}</b><div class="dos"><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Este es tu enlace personal para ver tus entregas de cada día: ' + url(c) + ' Guárdalo en la pantalla de inicio de tu celular y no lo reenvíes.')}">Enviar por WhatsApp</a><button class="btn" data-c="${i}">Copiar enlace</button></div></div>`).join('')}` : ''}`;
+  m.querySelector('#f').onchange = abrir;
+  m.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(url(choferes[b.dataset.c])); b.textContent = 'Copiado'; } catch (e) { prompt('Copia el enlace:', url(choferes[b.dataset.c])); } });
+}
+const url = c => location.href.split('#')[0].replace(/[^\/]*$/, '') + 'chofer.html#h=' + c.h;
+const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+
+async function abrir(e) {
+  const f = e.target.files[0], r = m.querySelector('#r'); if (!f) return;
+  r.innerHTML = '<p class="sub">Leyendo el Excel…</p>';
+  try {
+    await lib(); buf = await f.arrayBuffer();
+    const hs = XLSX.read(buf, { bookSheets: true }).SheetNames.filter(fechaHoja);
+    if (!hs.length) throw 0;
+    const u = hs[hs.length - 1];
+    r.innerHTML = `<label for="s">2. Elige el día</label><select id="s">${hs.slice(-20).reverse().map(n => `<option ${n === u ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select><div id="v"></div>`;
+    r.querySelector('#s').onchange = x => revisar(x.target.value); revisar(u);
+  } catch (x) { r.innerHTML = '<div class="aviso mal">No pude leer ese archivo. Debe ser el Excel de rutas, con una hoja por día.</div>'; }
+}
+let turno = 0;
+async function revisar(n) {
+  const v = m.querySelector('#v'), yo = ++turno; v.innerHTML = '<p class="sub">Revisando ubicaciones…</p>';
+  try {
+    const w = XLSX.read(buf, { sheets: [n] }).Sheets[n];
+    const L = leerHoja(XLSX.utils.sheet_to_json(w, { header: 1, raw: false, defval: '' })); sel = { fecha: fechaHoja(n), camiones: L.camiones };
+    if (!L.camiones.length) { v.innerHTML = '<div class="aviso mal">Esa hoja no tiene camiones con paradas.</div>'; return; }
+    const r = await api({ a: 'despacho', v: V, revisar: true, ...sel }); if (yo !== turno) return;
+    if (!r.ok) { v.innerHTML = `<div class="aviso mal">${esc(r.error)}</div>`; return; }
+    const F = r.resumen.flatMap(c => c.faltan), tot = r.resumen.reduce((a, c) => a + c.paradas, 0), pv = {};
+    F.forEach(x => (pv[x.vend || 'Sin vendedor'] = pv[x.vend || 'Sin vendedor'] || []).push(x));
+    const sinCh = L.camiones.some(c => !c.chofer), nom = L.camiones.map(c => c.chofer), rep = nom.some((x, i) => nom.indexOf(x) !== i);
+    v.innerHTML = `<h2>${esc(fechaTxt(sel.fecha))}</h2><p class="sub">${tot} paradas en ${r.resumen.length} camiones${L.pend ? ' · ' + L.pend + ' pendientes que no se publican' : ''}</p>
+    ${sel.fecha < hoy() ? '<div class="aviso">Esta fecha ya pasó: los choferes no la verán.</div>' : ''}
+    ${sinCh ? '<div class="aviso mal">Hay un camión sin nombre de chofer. Complétalo en el Excel y vuelve a subirlo.</div>' : ''}
+    <table><tr><th>Chofer</th><th>Paradas</th><th>Con punto</th><th>Faltan</th><th>Provincia</th></tr>${r.resumen.map(c => `<tr><td>${esc(c.chofer)}</td><td>${c.paradas}</td><td>${c.listo + c.confirmar}</td><td>${c.faltan.length}</td><td>${c.provincia}</td></tr>`).join('')}</table>
+    ${F.length ? `<h2>Sin ubicación (${F.length})</h2><p class="sub">Pídelas a cada vendedor antes de que salga el camión. Cuando las registren, el chofer las verá sin volver a publicar.</p>${Object.keys(pv).sort().map(k => `<div class="caja"><b>${esc(k)}</b><ul>${pv[k].map(x => `<li>${esc(x.cliente)}<br><span class="sub">${esc(x.dir)}</span></li>`).join('')}</ul><a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent('Hola. Para el despacho del ' + fechaTxt(sel.fecha) + ' falta la ubicación de estos clientes. Por favor regístrala en tu enlace de ubicaciones:\n' + pv[k].map(x => '- ' + x.cliente + ' (' + x.dir + ')').join('\n'))}">Pedir por WhatsApp</a></div>`).join('')}` : '<div class="aviso bien">Todas las paradas de Lima y Callao tienen ubicación.</div>'}
+    <button class="btn pri" id="p" ${sinCh ? 'disabled' : ''}>${pub[sel.fecha] ? 'Volver a publicar (reemplaza la anterior)' : 'Publicar para los choferes'}</button>`;
+    v.querySelector('#p').onclick = publicar;
+  } catch (e) { if (yo === turno) v.innerHTML = '<div class="aviso mal">No se pudo revisar. Verifica tu internet y elige el día otra vez.</div>'; }
+}
+const hoy = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+async function publicar(e) {
+  const b = e.target; b.disabled = true; b.textContent = 'Publicando…';
+  let r; try { r = await api({ a: 'despacho', v: V, ...sel }); } catch (x) { r = { error: 'No hubo respuesta. Vuelve a publicar: no se duplica.' }; }
+  if (!r.ok) { b.disabled = false; b.textContent = 'Publicar para los choferes'; b.insertAdjacentHTML('beforebegin', `<div class="aviso mal">${esc(r.error)}</div>`); return; }
+  choferes = r.choferes; pub[sel.fecha] = r.resumen.reduce((a, c) => a + c.paradas, 0); const f = sel.fecha; inicio();
+  m.querySelector('.sub').insertAdjacentHTML('afterend', `<div class="aviso bien">Publicado: ${esc(fechaTxt(f))}. Los choferes ya pueden ver sus entregas.${r.nuevos ? ' Se agregaron ' + r.nuevos + ' clientes nuevos a las listas de sus vendedores.' : ''}</div>`); scrollTo(0, 0);
+}
+(async () => {
+  if (!V) { m.innerHTML = '<div class="aviso mal">Abre esta página con el enlace de despacho.</div>'; return; }
+  try { const r = await api({ a: 'oficina', v: V }); if (!r.ok) { m.innerHTML = `<div class="aviso mal">${esc(r.error)}</div>`; return; } choferes = r.choferes; pub = r.publicados; inicio(); }
+  catch (e) { m.innerHTML = '<div class="aviso mal">No hay conexión. Recarga la página.</div>'; }
+})();
+</script>
+</body>
+</html>
