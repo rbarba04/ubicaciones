@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="theme-color" content="#f4f5f7">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ubicaciones">
 <title>Ubicaciones</title>
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#1c2430;--muted:#5b6673;--line:#e1e5ea;--rojo:#c23b2f;--ambar:#9a6500;--verde:#1f7d4b;--azul:#1f63c4}
 *{box-sizing:border-box}
@@ -31,6 +33,9 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #8db7
 .caja{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:12px}
 .aviso{border-radius:12px;padding:12px 14px;margin:12px 0;font-size:15px;background:#fff4d9;color:#5f4100}.aviso.mal{background:#fde8e5;color:#8a2219}.aviso.bien{background:#e2f4e9;color:#14552f}
 iframe{width:100%;height:260px;border:1px solid var(--line);border-radius:12px;margin-top:12px;background:#e8ebef}
+.mapa{position:relative;height:min(52vh,430px);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:12px;background:#e8ebef}.mapa>div{position:absolute;inset:0}
+.mapa>.pin{position:absolute;left:50%;top:50%;width:38px;height:50px;margin:-49px 0 0 -19px;z-index:500;pointer-events:none;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
+.dos{display:flex;gap:8px}.dos .btn{min-height:46px;padding:10px 6px;font-size:14px}
 .volver{background:none;border:0;font:600 16px system-ui;color:var(--azul);padding:10px 0;min-height:44px}
 table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card)}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}td:first-child,th:first-child{text-align:left}
 </style>
@@ -101,6 +106,37 @@ function coords(s) {
   return null;
 }
 
+/* ---------- Pin ajustable: el pin queda fijo al centro y se mueve el mapa ---------- */
+const capa = (u, a, n) => L.tileLayer(u, { attribution: a, maxZoom: 20, maxNativeZoom: n });
+function pinHTML(gps) {
+  return `<p style="margin:8px 0 0"><b>Mueve el mapa</b> hasta que la punta del pin quede en la puerta donde se entrega.</p>
+  <div class="mapa"><div id="mp"></div><svg class="pin" viewBox="0 0 38 50" aria-hidden="true"><path d="M19 49C19 49 36 29 36 18A17 17 0 1 0 2 18C2 29 19 49 19 49Z" fill="#d62d20" stroke="#fff" stroke-width="2"/><circle cx="19" cy="18" r="6" fill="#fff"/></svg></div>
+  <div class="dos"><button class="btn" id="sat" type="button">Ver satélite</button><button class="btn" id="cen" type="button">${gps ? 'Volver a mi ubicación' : 'Volver al punto inicial'}</button></div>
+  <p class="sub" id="mov" style="margin:8px 0 0"></p>`;
+}
+/** Devuelve una función que entrega el punto elegido y si se movió. */
+function pinMapa(u, gps, ref) {
+  const mov = m.querySelector('#mov'), ini = { lat: +u.lat, lng: +u.lng };
+  let pos = ini, d = 0;
+  const texto = () => {
+    const r = ref ? metros(ref, pos) : 0, km = x => x >= 1000 ? (x / 1000).toFixed(1) + ' km' : x + ' m';
+    mov.textContent = (d ? 'Moviste el pin ' + km(d) + '. ' : '') + (gps ? 'Precisión del GPS: ' + u.prec + ' m. ' : '') + (d > 300 ? 'Está lejos del punto inicial: revisa bien. ' : '') + (r > 300 ? 'Está a ' + km(r) + ' del punto que teníamos: revisa bien.' : '');
+    mov.style.color = d > 300 || r > 300 ? 'var(--rojo)' : '';
+  };
+  texto();
+  if (!window.L) { m.querySelector('.mapa').outerHTML = mapa(u); m.querySelector('.dos').remove(); return () => ({ pos: ini, movido: false }); }
+  const mp = L.map('mp', { center: ini, zoom: 18, inertia: false, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', bounceAtZoomLimits: false });
+  mp.attributionControl.setPrefix(false);
+  const calle = capa('https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap', 19).addTo(mp);
+  const sat = capa('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 'Imagen © Esri, Maxar', 18);
+  if (gps) { L.circle(ini, { radius: u.prec, color: '#1f63c4', weight: 1, fillOpacity: .1, interactive: false }).addTo(mp); L.circleMarker(ini, { radius: 7, color: '#fff', weight: 2, fillColor: '#1f63c4', fillOpacity: 1, interactive: false }).addTo(mp); }
+  mp.on('move', () => { const c = mp.getCenter(), x = metros(ini, c); d = x < 2 ? 0 : x; pos = d ? { lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6) } : ini; texto(); });
+  const b = m.querySelector('#sat');
+  b.onclick = () => { const s = mp.hasLayer(sat); mp.removeLayer(s ? sat : calle); (s ? calle : sat).addTo(mp); b.textContent = s ? 'Ver satélite' : 'Ver calles'; };
+  m.querySelector('#cen').onclick = () => mp.setView(ini, 18, { animate: false });
+  return () => ({ pos, movido: d > 0 });
+}
+
 /* ---------- Cola: lo guardado sin señal se envía después ---------- */
 let enviando = false;
 async function vaciarCola() {
@@ -166,7 +202,8 @@ function ficha(p, msg) {
   ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
   ${p.estado === 'falta' ? '' : mapa(p) + `<a class="btn" target="_blank" rel="noopener" href="${ir(p)}">Abrir en Google Maps</a>`}
   ${p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
-  <button class="btn ${p.estado === 'falta' ? 'pri' : ''}" id="g">${p.estado === 'falta' ? 'Estoy en el local: tomar ubicación' : 'Estoy en el local: corregir ubicación'}</button>
+  ${p.estado === 'falta' ? '' : '<button class="btn" id="aj">Mover el pin a la puerta</button>'}
+  <button class="btn ${p.estado === 'falta' ? 'pri' : ''}" id="g">${p.estado === 'falta' ? 'Estoy en el local: tomar ubicación' : 'Estoy en el local: tomar de nuevo'}</button>
   ${p.estado === 'listo' ? '' : `<a class="btn wa" target="_blank" rel="noopener" href="${esc(wa)}">Pedir ubicación por WhatsApp</a>`}
   <div class="caja"><label for="pg">¿El cliente te mandó un link de Google Maps?</label><input type="text" id="pg" placeholder="Pégalo aquí" style="margin-top:8px"><button class="btn" id="bp">Ver en el mapa</button></div>`;
   m.querySelector('.volver').onclick = () => history.back();
@@ -176,6 +213,7 @@ function ficha(p, msg) {
     catch (er) { if (actual === p) ficha(p, er.message); }
   };
   const si = m.querySelector('#si'); if (si) si.onclick = () => guardar(p, { lat: p.lat, lng: p.lng, prec: 0 }, 'CONFIRMADO');
+  const aj = m.querySelector('#aj'); if (aj) aj.onclick = () => revisar(p, { lat: +p.lat, lng: +p.lng, prec: 0 }, 'AJUSTADO');
   m.querySelector('#bp').onclick = async e => {
     const t = m.querySelector('#pg').value.trim(), b = e.target; if (!t) return;
     let u = coords(t); const url = /https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\/\S+/.exec(t);
@@ -189,13 +227,13 @@ function ficha(p, msg) {
 }
 
 function revisar(p, u, metodo) {
-  const d = p.estado !== 'falta' ? metros(p, u) : 0;
-  m.innerHTML = `<button class="volver">‹ Cancelar</button><h1>¿Es la puerta de entrega?</h1><p class="sub">${esc(p.cliente)} · ${esc(p.dir)}</p>
-  ${d > 300 ? `<div class="aviso">Está a ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : d + ' m'} del punto que teníamos. Revisa bien antes de guardar.</div>` : ''}
-  ${mapa(u)}${metodo === 'GPS' ? `<p class="sub" style="margin-top:8px">Precisión: ${u.prec} metros</p>` : ''}
-  <button class="btn pri" id="ok">Guardar ubicación</button><button class="btn" id="no">${metodo === 'GPS' ? 'No, tomar de nuevo' : 'No es, volver'}</button>`;
+  scrollTo(0, 0);
+  m.innerHTML = `<button class="volver">‹ Cancelar</button><h1>Marca la puerta de entrega</h1><p class="sub">${esc(p.cliente)} · ${esc(p.dir)}</p>
+  ${pinHTML(metodo === 'GPS')}
+  <button class="btn pri" id="ok">Guardar ubicación</button><button class="btn" id="no">${metodo === 'GPS' ? 'Tomar el GPS de nuevo' : 'Volver sin guardar'}</button>`;
   m.querySelector('.volver').onclick = m.querySelector('#no').onclick = () => ficha(p);
-  m.querySelector('#ok').onclick = () => guardar(p, u, metodo);
+  const punto = pinMapa(u, metodo === 'GPS', p.estado !== 'falta' && metodo !== 'AJUSTADO' ? p : null);
+  m.querySelector('#ok').onclick = () => { const r = punto(); guardar(p, { lat: r.pos.lat, lng: r.pos.lng, prec: u.prec }, r.movido ? 'AJUSTADO' : metodo); };
 }
 
 function guardar(p, u, metodo) {
@@ -219,12 +257,13 @@ async function vistaCliente() {
       const b = e.target; b.disabled = true; b.textContent = 'Buscando señal GPS…';
       try {
         const u = await gps(x => { b.textContent = 'Mejorando señal… ' + x + ' m'; });
-        m.innerHTML = `<h1>¿Es su local?</h1>${mapa(u)}<button class="btn pri" id="ok">Sí, enviar</button><button class="btn" id="no">No, tomar de nuevo</button>`;
+        m.innerHTML = `<h1>¿Dónde recibe sus pedidos?</h1>${pinHTML(true)}<button class="btn pri" id="ok">Enviar esta ubicación</button><button class="btn" id="no">Tomar el GPS de nuevo</button>`;
+        const punto = pinMapa(u, true, null);
         m.querySelector('#no').onclick = () => pinta();
         const id = uid();
         m.querySelector('#ok').onclick = async ev => {
-          ev.target.disabled = true; ev.target.textContent = 'Enviando…';
-          try { const s = await api({ a: 'guardarCliente', c: C, lat: u.lat, lng: u.lng, prec: u.prec, uid: id }); s.ok || s.listo ? gracias() : pinta(s.error); }
+          ev.target.disabled = true; ev.target.textContent = 'Enviando…'; const z = punto();
+          try { const s = await api({ a: 'guardarCliente', c: C, lat: z.pos.lat, lng: z.pos.lng, prec: u.prec, metodo: z.movido ? 'AJUSTADO' : 'GPS', uid: id }); s.ok || s.listo ? gracias() : pinta(s.error); }
           catch (er) { pinta('No hay conexión. Intente de nuevo.'); }
         };
       } catch (er) { pinta(er.message); }
