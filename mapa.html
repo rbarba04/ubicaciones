@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="theme-color" content="#f4f5f7">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mapa de clientes">
+<title>Mapa de clientes</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<style>
+main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
+.fil{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
+.fil select,.fil input{padding:9px 10px;font-size:15px;min-width:0}
+#mp{flex:1;min-height:260px;border:1px solid var(--line);border-radius:12px;z-index:0}
+.ley{display:flex;gap:4px 12px;overflow-x:auto;padding:8px 0;font-size:13px;white-space:nowrap}
+.ley button{font:inherit;color:inherit;background:none;border:0;padding:6px 0;min-height:32px}
+.ley i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
+.sub{margin:2px 0}.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif}
+</style>
+</head>
+<body>
+<main id="m" aria-live="polite"><p class="sub">Cargando…</p></main>
+<script>
+'use strict';
+const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG07qnBIFIuvES3VGcXPW4nyHuDOaitNLOAlwoyinUoyqwvTzSHHAfAakCRWzup/exec';
+const m = document.getElementById('m'), h = new URLSearchParams(location.hash.slice(1));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+async function api(o) {
+  const ct = new AbortController(), t = setTimeout(() => ct.abort(), 60000);
+  try { const r = await fetch(API, { method: 'POST', body: JSON.stringify(o), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const V = h.get('v') || '';
+const COL = ['#1f63c4', '#e07b00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#8a5a2b', '#d6409f', '#5b6673', '#8f9a00', '#00a0b5', '#1c2430', '#f0b400', '#6fbf73', '#ff8a80'];
+const EST = { listo: ['Confirmada', '#1f7d4b'], confirmar: ['Por confirmar', '#f0b400'] };
+const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const corto = v => { const w = v.split(' '); return w.length > 3 ? w[0] + ' ' + w[w.length - 2] : v; };
+const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
+
+(async () => {
+  let r;
+  try { r = await api({ a: 'mapa', v: V }); } catch (e) { r = { error: 'No hay conexión. Recarga la página.' }; }
+  if (!r.ok || !window.L) { m.innerHTML = `<div class="aviso mal">${esc(r.error || 'No se pudo cargar el mapa. Recarga la página.')}</div>`; return; }
+  const P = r.puntos, vs = [...new Set(P.map(p => p.v))].sort(), ds = [...new Set(P.map(p => p.z).filter(Boolean))].sort(), cv = Object.fromEntries(vs.map((v, i) => [v, COL[i % COL.length]]));
+  const op = (a, t) => `<option value="">${t}</option>` + a.map(x => `<option value="${esc(x)}">${esc(mayus(x))}</option>`).join('');
+  m.innerHTML = `<h1>Mapa de clientes</h1><p class="sub" id="n"></p>
+  <div class="fil"><select id="v" aria-label="Vendedor">${op(vs, 'Todos los vendedores')}</select><select id="z" aria-label="Distrito">${op(ds, 'Todos los distritos')}</select>
+  <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option></select>
+  <select id="k" aria-label="Color"><option value="v">Color por vendedor</option><option value="e">Color por estado</option></select>
+  <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div><div id="mp"></div><div class="ley" id="y"></div>`;
+  const $ = i => m.querySelector('#' + i);
+  const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp);
+  const g = L.layerGroup().addTo(mp);
+  const pinta = encuadra => {
+    const v = $('v').value, z = $('z').value, e = $('e').value, k = $('k').value, q = norm($('q').value).split(/\s+/).filter(Boolean);
+    const base = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
+    const ver = base.filter(p => p.e !== 'falta' && (!e || p.e === e)), sin = base.filter(p => p.e === 'falta').length;
+    // Varios clientes en el mismo punto (mercados): un solo marcador con la lista.
+    const gr = {}; ver.forEach(p => { const t = (+p.lat).toFixed(5) + ',' + (+p.lng).toFixed(5); (gr[t] = gr[t] || []).push(p); });
+    g.clearLayers();
+    Object.keys(gr).forEach(t => { const a = gr[t], p = a[0];
+      L.circleMarker([+p.lat, +p.lng], { radius: a.length > 1 ? 9 : 6, color: '#fff', weight: 1.5, fillColor: k === 'v' ? cv[p.v] : EST[p.e][1], fillOpacity: .95 }).addTo(g)
+        .bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}</div>`).join('')}<p style="margin:8px 0 0"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${t}">Abrir en Google Maps</a></p>`, { maxHeight: 240 }); });
+    $('n').textContent = `${ver.length} en el mapa · ${sin} sin ubicación todavía (no se pueden mostrar)`;
+    const c = {}; ver.forEach(p => { const x = k === 'v' ? p.v : p.e; c[x] = (c[x] || 0) + 1; });
+    $('y').innerHTML = Object.keys(c).sort().map(x => k === 'v' ? `<button data-v="${esc(x)}"><i style="background:${cv[x]}"></i>${esc(mayus(corto(x)))} (${c[x]})</button>` : `<span style="padding:6px 0"><i style="background:${EST[x][1]}"></i>${EST[x][0]} (${c[x]})</span>`).join('');
+    $('y').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { $('v').value = $('v').value ? '' : b.dataset.v; pinta(true); });
+    if (encuadra && ver.length) mp.fitBounds(ver.map(p => [+p.lat, +p.lng]), { padding: [25, 25], maxZoom: 16 });
+  };
+  ['v', 'z', 'e'].forEach(i => $(i).onchange = () => pinta(true)); $('k').onchange = () => pinta(false); $('q').oninput = () => pinta(true);
+  pinta(true);
+})();
+</script>
+</body>
+</html>

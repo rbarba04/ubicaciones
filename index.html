@@ -277,6 +277,7 @@ const gracias = () => { m.innerHTML = '<div class="aviso bien"><h1>¡Gracias!</h
 function gerencia() {
   const s = k => D.avance.reduce((a, x) => a + x[k], 0), tot = s('listo') + s('confirmar') + s('falta');
   m.innerHTML = `<h1>Avance de ubicaciones</h1><p class="sub">${s('listo')} de ${tot} listas · prioritarias: ${s('prioridadLista')} de ${s('prioridad')}</p><div class="barra"><i style="width:${tot ? s('listo') / tot * 100 : 0}%"></i></div>
+  <a class="btn pri" style="margin:0 0 14px" href="mapa.html#v=${encodeURIComponent(V)}">Ver mapa de clientes</a>
   <table><tr><th>Vendedor</th><th>Listas</th><th>Confirmar</th><th>Faltan</th></tr>${D.avance.map(x => `<tr><td>${esc(x.vendedor)}</td><td>${x.listo}</td><td>${x.confirmar}</td><td>${x.falta}</td></tr>`).join('')}</table>`;
 }
 const error = t => { m.innerHTML = `<div class="aviso mal">${esc(t)}</div><button class="btn">Intentar de nuevo</button>`; m.querySelector('button').onclick = () => location.reload(); };
