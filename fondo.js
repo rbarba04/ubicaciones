@@ -1,0 +1,18 @@
+/* Fondo del mapa con colores parecidos a Google Maps (OpenFreeMap, sin clave).
+   Si el equipo no puede dibujarlo, o tarda o falla, usa el mapa de siempre. */
+function fondoMapa(mp) {
+  'use strict';
+  let g, listo = false, cambiado = false;
+  const simple = () => {
+    if (listo || cambiado) return; cambiado = true;
+    try { if (g) mp.removeLayer(g); } catch (e) { /* no llegó a dibujarse */ }
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp);
+  };
+  mp.setMaxZoom(19);
+  try {
+    g = L.maplibreGL({ style: 'estilo.json?v=1', attributionControl: false }).addTo(mp);
+    mp.attributionControl.addAttribution('OpenFreeMap © OpenMapTiles © OpenStreetMap');
+    g.getMaplibreMap().once('load', () => { listo = true; });
+    setTimeout(simple, 15000);
+  } catch (e) { simple(); }
+}

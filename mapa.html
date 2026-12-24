@@ -12,7 +12,11 @@
 <title>Mapa de clientes</title>
 <link rel="stylesheet" href="base.css">
 <link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="maplibre-gl.css">
 <script src="leaflet.js"></script>
+<script src="maplibre-gl.js"></script>
+<script src="leaflet-maplibre-gl.js"></script>
+<script src="fondo.js?v=1"></script>
 <script src="pantalla.js?v=3"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
@@ -38,7 +42,7 @@ async function api(o) {
   finally { clearTimeout(t); }
 }
 const V = h.get('v') || '';
-const COL = ['#1f63c4', '#e07b00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#8a5a2b', '#d6409f', '#5b6673', '#8f9a00', '#00a0b5', '#1c2430', '#f0b400', '#6fbf73', '#ff8a80'];
+const COL = ['#1a56db', '#f26a00', '#0b7a3b', '#d90429', '#7b2cbf', '#7a4419', '#ec1f9c', '#5a6472', '#8a8f00', '#008ea3', '#111111', '#ffc400', '#35c759', '#ff8093'];
 const EST = { listo: ['Confirmada', '#1f7d4b'], confirmar: ['Por confirmar', '#f0b400'] };
 const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const corto = v => { const w = v.split(' '); return w.length > 3 ? w[0] + ' ' + w[w.length - 2] : v; };
@@ -57,7 +61,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div><div id="mp"></div><div class="ley" id="y"></div>`;
   const $ = i => m.querySelector('#' + i);
   const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 19 }).addTo(mp);
+  fondoMapa(mp);
   pantallaCompleta(mp, m);
   const g = L.layerGroup().addTo(mp);
   const pinta = encuadra => {
@@ -68,7 +72,10 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     const gr = {}; ver.forEach(p => { const t = (+p.lat).toFixed(5) + ',' + (+p.lng).toFixed(5); (gr[t] = gr[t] || []).push(p); });
     g.clearLayers();
     Object.keys(gr).forEach(t => { const a = gr[t], p = a[0];
-      L.circleMarker([+p.lat, +p.lng], { radius: a.length > 1 ? 9 : 6, color: '#fff', weight: 1.5, fillColor: k === 'v' ? cv[p.v] : EST[p.e][1], fillOpacity: .95 }).addTo(g)
+      const en = [+p.lat, +p.lng], ra = a.length > 1 ? 10 : 7;
+      // Borde blanco con filo oscuro: el punto resalta sobre cualquier color del mapa.
+      L.circleMarker(en, { radius: ra + 2, stroke: false, fillColor: '#1c2430', fillOpacity: .75, interactive: false }).addTo(g);
+      L.circleMarker(en, { radius: ra, color: '#fff', weight: 2, fillColor: k === 'v' ? cv[p.v] : EST[p.e][1], fillOpacity: 1 }).addTo(g)
         .bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}</div>`).join('')}<p style="margin:8px 0 0"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${t}">Abrir en Google Maps</a></p>`, { maxHeight: 240 }); });
     $('n').textContent = `${ver.length} en el mapa · ${sin} sin ubicación todavía (no se pueden mostrar)`;
     const c = {}; ver.forEach(p => { const x = k === 'v' ? p.v : p.e; c[x] = (c[x] || 0) + 1; });
