@@ -15,7 +15,7 @@
 <script src="leaflet-maplibre-gl.js"></script>
 <script src="fondo.js?v=4"></script>
 <script src="pantalla.js?v=3"></script>
-<script src="rutas.js"></script>
+<script src="rutas.js?v=2"></script>
 <style>
 main{max-width:1080px}
 .fila{display:grid;grid-template-columns:28px minmax(90px,1.4fr) minmax(90px,1fr) 84px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
@@ -156,7 +156,7 @@ function pinta() {
   const E = P.rutas.flat(), con = E.filter(s => s.tipo !== 'provincia'), dia = con.filter(s => s.enDia).length, des = P.rutas.flatMap(r => r.filter(s => s.fuera && R.desvio(r, s) >= DESVIO)), apx = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length;
   $('r').innerHTML = `<h2>Propuesta para el ${esc(fechaTxt(P.fecha))}</h2>
   <p class="sub">${E.length} paradas · ${P.rutas.filter(r => r.length).length} camiones · unos ${Math.round(P.rutas.reduce((a, r) => a + R.km(r), 0))} km en total · ${con.length ? Math.round(dia / con.length * 100) : 0}% en su día según el cuadro</p>
-  ${apx ? `<div class="aviso">${apx} de ${E.length} paradas usan un punto aproximado de su distrito, porque todavía no tienen ubicación. Revisa su orden.</div>` : ''}
+  ${apx ? `<div class="aviso">${apx} de ${E.length} paradas usan un punto aproximado, porque su ubicación todavía no está confirmada. Revisa su orden.</div>` : ''}
   ${des.length ? `<div class="aviso">${des.length} ${des.length === 1 ? 'parada está' : 'paradas están'} fuera de día y ${des.length === 1 ? 'desvía' : 'desvían'} ${DESVIO} km o más. Están marcadas en rojo. <button class="btn" id="dj">Dejarlas pendientes para su día</button></div>` : ''}
   <div id="mp"></div>
   <div class="cams">${P.K.map((c, k) => `<section class="caja"><h3><i style="background:${COL[k % COL.length]}"></i>${esc(c.chofer)}</h3><p class="sub">${esc(c.placa || 'Sin placa')} · ${P.rutas[k].length} paradas · unos ${Math.round(R.km(P.rutas[k]))} km</p><ol>${P.rutas[k].map((s, i) => item(s, i, k)).join('') || '<li><span></span><span class="sub">No hace falta este camión.</span></li>'}</ol></section>`).join('')}

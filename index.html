@@ -161,7 +161,7 @@ window.addEventListener('online', vaciarCola);
 function aplicarCola() {
   for (const it of leer(COLA, [])) {
     const p = D.puntos.find(x => x.id === it.id);
-    if (p) Object.assign(p, { antes: { estado: p.estado, lat: p.lat, lng: p.lng }, estado: 'listo', lat: it.lat, lng: it.lng });
+    if (p) Object.assign(p, { antes: { estado: p.estado, ap: p.ap, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, lat: it.lat, lng: it.lng });
   }
 }
 
@@ -185,7 +185,7 @@ function filas() {
   const w = norm(q).split(/\s+/).filter(Boolean), l = m.querySelector('#l');
   // Al buscar se mira en las tres pestañas.
   const r = D.puntos.filter(p => w.length ? w.every(x => norm(p.cliente + ' ' + p.dir + ' ' + p.dist).includes(x)) : p.estado === tab);
-  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}</span></button>`).join('')
+  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}</span></button>`).join('')
     || `<div class="caja">${w.length ? 'No hay clientes con ese nombre o dirección.' : tab === 'listo' ? 'Aún no hay ubicaciones guardadas.' : 'No queda ninguno aquí.'}</div>`;
   if (r.length > tope) { l.insertAdjacentHTML('beforeend', `<button class="btn">Ver más (${r.length - tope})</button>`); l.lastChild.onclick = () => { tope += 40; filas(); }; }
   l.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { history.pushState({ f: 1 }, ''); ficha(D.puntos.find(p => p.id === b.dataset.id)); });
@@ -198,11 +198,11 @@ function ficha(p, msg) {
   const link = location.href.split('#')[0] + '#c=' + p.c;
   const wa = 'https://wa.me/' + tel + '?text=' + encodeURIComponent('Hola, para entregar bien su pedido necesitamos la ubicación de su local. Por favor abra este enlace cuando esté en el local y toque "Enviar mi ubicación": ' + link);
   m.innerHTML = `<button class="volver">‹ Volver a la lista</button><h1>${esc(p.cliente)}</h1><p class="sub">${esc(p.dir)}</p>
-  <div class="e ${p.estado}">${TXT[p.estado]}${p.dia ? ' · Visita: ' + esc(p.dia) : ''}</div>
+  <div class="e ${p.estado}">${p.ap ? 'Aproximado' : TXT[p.estado]}${p.dia ? ' · Visita: ' + esc(p.dia) : ''}</div>
   ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
   ${p.estado === 'falta' ? '' : mapa(p) + `<a class="btn" target="_blank" rel="noopener" href="${ir(p)}">Abrir en Google Maps</a>`}
-  ${p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
-  ${p.estado === 'falta' ? '' : '<button class="btn" id="aj">Mover el pin a la puerta</button>'}
+  ${p.ap ? '<div class="aviso"><b>Punto aproximado.</b> Se calculó por la dirección y puede estar a varias cuadras o más lejos. Muévelo a la puerta donde se entrega.</div><button class="btn pri" id="aj">Mover el pin a la puerta</button><button class="btn" id="si">Ya está en la puerta</button>' : p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
+  ${p.estado === 'falta' || p.ap ? '' : '<button class="btn" id="aj">Mover el pin a la puerta</button>'}
   <button class="btn ${p.estado === 'falta' ? 'pri' : ''}" id="g">${p.estado === 'falta' ? 'Estoy en el local: tomar ubicación' : 'Estoy en el local: tomar de nuevo'}</button>
   ${p.estado === 'listo' ? '' : `<a class="btn wa" target="_blank" rel="noopener" href="${esc(wa)}">Pedir ubicación por WhatsApp</a>`}
   <div class="caja"><label for="pg">¿El cliente te mandó un link de Google Maps?</label><input type="text" id="pg" placeholder="Pégalo aquí" style="margin-top:8px"><button class="btn" id="bp">Ver en el mapa</button></div>`;
@@ -232,14 +232,14 @@ function revisar(p, u, metodo) {
   ${pinHTML(metodo === 'GPS')}
   <button class="btn pri" id="ok">Guardar ubicación</button><button class="btn" id="no">${metodo === 'GPS' ? 'Tomar el GPS de nuevo' : 'Volver sin guardar'}</button>`;
   m.querySelector('.volver').onclick = m.querySelector('#no').onclick = () => ficha(p);
-  const punto = pinMapa(u, metodo === 'GPS', p.estado !== 'falta' && metodo !== 'AJUSTADO' ? p : null);
+  const punto = pinMapa(u, metodo === 'GPS', p.estado !== 'falta' && !p.ap && metodo !== 'AJUSTADO' ? p : null);
   m.querySelector('#ok').onclick = () => { const r = punto(); guardar(p, { lat: r.pos.lat, lng: r.pos.lng, prec: u.prec }, r.movido ? 'AJUSTADO' : metodo); };
 }
 
 function guardar(p, u, metodo) {
   const it = { id: p.id, lat: u.lat, lng: u.lng, prec: u.prec, metodo, uid: uid() };
   if (!poner(COLA, leer(COLA, []).filter(x => x.id !== p.id).concat(it))) return ficha(p, 'El celular no deja guardar datos. Abre la página fuera del modo incógnito.');
-  Object.assign(p, { antes: { estado: p.estado, lat: p.lat, lng: p.lng }, estado: 'listo', lat: u.lat, lng: u.lng });
+  Object.assign(p, { antes: { estado: p.estado, ap: p.ap, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, lat: u.lat, lng: u.lng });
   history.back(); // vuelve a la lista
   vaciarCola();
 }

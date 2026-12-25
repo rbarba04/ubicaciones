@@ -79,8 +79,8 @@ function agrupar(docs, ubic, zonas, fecha) {
   const w = diaSemana(fecha), m = new Map(), vistos = new Set();
   docs.forEach((d, i) => {
     const k = N(d.docs) + '|' + N(d.cliente) + '|' + N(d.dir); if (d.docs && vistos.has(k)) return; vistos.add(k);
-    const u = ubic[i] || {}, prov = esProv(d.dir), z = distrito(d.dir), exacta = !prov && u.lat !== '' && u.lat != null;
-    const p = prov ? AGENCIAS : exacta ? [+u.lat, +u.lng] : zonas[z] || CENTRO[z] || CENTRO[VECINO[z]] || null;
+    const u = ubic[i] || {}, prov = esProv(d.dir), z = distrito(d.dir), con = !prov && u.lat !== '' && u.lat != null, exacta = con && !u.ap;
+    const p = prov ? AGENCIAS : con ? [+u.lat, +u.lng] : zonas[z] || CENTRO[z] || CENTRO[VECINO[z]] || null;
     const id = prov ? 'AGENCIAS' : exacta ? p.map(v => v.toFixed(4)).join() : N(d.dir);
     if (!m.has(id)) m.set(id, { id, p: p || ALMACEN, tipo: prov ? 'provincia' : exacta ? 'exacta' : p ? 'zona' : 'nada', distrito: prov ? 'AGENCIAS (PROVINCIA)' : z, docs: [], toca: [] });
     const s = m.get(id), dias = prov ? [] : diasDe(z, d.vend);
