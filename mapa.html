@@ -16,7 +16,8 @@
 <script src="leaflet.js"></script>
 <script src="maplibre-gl.js"></script>
 <script src="leaflet-maplibre-gl.js"></script>
-<script src="fondo.js?v=2"></script>
+<script src="fondo.js?v=3"></script>
+<script src="distritos.js?v=1"></script>
 <script src="pantalla.js?v=3"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
@@ -74,6 +75,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
   fondoMapa(mp);
   pantallaCompleta(mp, m);
+  const resaltar = distritosMapa(mp, n => mayus(nz[norm(n)] || n));
   const g = L.layerGroup().addTo(mp);
   let cuadro = false;
   // Cuadro: distritos por vendedor, con los mismos filtros del mapa. Se calcula con lo que hay en la base al abrir.
@@ -104,6 +106,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const ac = r.act; $('ac').textContent = ac ? `Clientes actualizados el ${ac.fecha.slice(8, 10)}/${ac.fecha.slice(5, 7)} a las ${ac.fecha.slice(11)}, con ventas hasta el ${ac.ventas.slice(8, 10)}/${ac.ventas.slice(5, 7)}.${ac.avisos && ac.avisos.length ? ' Aviso: ' + ac.avisos.join('. ') + '.' : ''}` : '';
   const pinta = encuadra => {
     if (cuadro) return tabla();
+    resaltar($('z').value);
     const v = $('v').value, z = $('z').value, e = $('e').value, k = $('k').value, q = norm($('q').value).split(/\s+/).filter(Boolean);
     const base = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
     const ver = base.filter(p => p.e !== 'falta' && (!e || p.e === e)), sin = base.filter(p => p.e === 'falta').length;
