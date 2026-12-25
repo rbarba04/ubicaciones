@@ -17,7 +17,7 @@
 <script src="maplibre-gl.js"></script>
 <script src="leaflet-maplibre-gl.js"></script>
 <script src="fondo.js?v=3"></script>
-<script src="distritos.js?v=1"></script>
+<script src="distritos.js?v=2"></script>
 <script src="pantalla.js?v=3"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
@@ -52,6 +52,7 @@ async function api(o) {
 const V = h.get('v') || '';
 const COL = ['#1a56db', '#f26a00', '#0b7a3b', '#d90429', '#7b2cbf', '#7a4419', '#ec1f9c', '#5a6472', '#8a8f00', '#008ea3', '#111111', '#ffc400', '#35c759', '#ff8093'];
 const EST = { listo: ['Confirmada', '#1f7d4b'], confirmar: ['Por confirmar', '#f0b400'] };
+const LEJ = { l: ['Lejos del límite: revisar primero', '#d90429'], c: ['A menos de 200 m del límite', '#f0b400'] }, lej = p => p.f.m != null && p.f.m < 200 ? 'c' : 'l';
 const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const corto = v => { const w = v.split(' '); return w.length > 3 ? w[0] + ' ' + w[w.length - 2] : v; };
 const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
@@ -68,7 +69,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const op = (a, t) => `<option value="">${t}</option>` + a.map(x => `<option value="${esc(x)}">${esc(mayus(x))}</option>`).join('');
   m.innerHTML = `<h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div><p class="sub" id="n"></p>
   <div class="fil"><select id="v" aria-label="Vendedor">${op(vs, 'Todos los vendedores')}</select><select id="z" aria-label="Distrito">${op(ds, 'Todos los distritos')}</select>
-  <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option><option value="falta" hidden disabled>Solo sin ubicación</option></select>
+  <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option><option value="fuera" hidden disabled>Fuera de su distrito</option><option value="falta" hidden disabled>Solo sin ubicación</option></select>
   <select id="k" aria-label="Color"><option value="v">Color por vendedor</option><option value="e">Color por estado</option></select>
   <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><p class="sub" id="ac"></p><dialog id="dg"></dialog>`;
   const $ = i => m.querySelector('#' + i);
@@ -78,10 +79,13 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const resaltar = distritosMapa(mp, n => mayus(nz[norm(n)] || n));
   const g = L.layerGroup().addTo(mp);
   let cuadro = false;
+  const pasa = (p, e) => !e || (e === 'fuera' ? !!p.f : p.e === e);
+  const dist = x => x >= 1000 ? (x / 1000).toFixed(1) + ' km' : x + ' m';
+  const avisa = p => p.f ? `<br><b style="color:#b3261e">Inscrito en ${esc(mayus(p.z))}, pero el punto cae ${p.f.en ? 'en ' + esc(p.f.en) : 'fuera de los distritos del mapa'}${p.f.m == null ? '' : `, a ${dist(p.f.m)} de ${esc(mayus(p.z))}`}.</b>` : '';
   // Cuadro: distritos por vendedor, con los mismos filtros del mapa. Se calcula con lo que hay en la base al abrir.
   const tabla = () => {
     const v = $('v').value, z = $('z').value, e = $('e').value, q = norm($('q').value).split(/\s+/).filter(Boolean), M = {}, tv = {}, tz = {};
-    const S = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && (!e || p.e === e) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
+    const S = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && pasa(p, e) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
     S.forEach(p => { const d = p.z || 'SIN DISTRITO'; (M[d] = M[d] || {})[p.v] = (M[d][p.v] || 0) + 1; tv[p.v] = (tv[p.v] || 0) + 1; tz[d] = (tz[d] || 0) + 1; });
     const cs = Object.keys(tv).sort((a, b) => tv[b] - tv[a] || a.localeCompare(b)), fs = Object.keys(tz).sort((a, b) => tz[b] - tz[a] || a.localeCompare(b)), con = S.filter(p => p.e !== 'falta').length;
     $('n').textContent = `${S.length} lugares de entrega · ${con} con ubicación · ${S.length - con} sin ubicación. Toca un número para ver los clientes.`;
@@ -90,7 +94,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   };
   const detalle = (L0, f, c) => {
     const g0 = $('dg'), T = { listo: 'Confirmada', confirmar: 'Por confirmar', falta: 'Sin ubicación' }, hay = L0.some(p => p.e !== 'falta');
-    g0.innerHTML = `<h2 style="margin:0">${esc(mayus(f))} · ${esc(mayus(corto(c)))}</h2><p class="sub">${L0.length} lugares de entrega</p><ul>${L0.slice().sort((a, b) => a.c.localeCompare(b.c)).map(p => `<li><b>${esc(p.c)}</b><br>${esc(p.d)}<br><span class="sub">${T[p.e]}</span></li>`).join('')}</ul><div class="dos">${hay ? '<button class="btn" type="button" id="im">Ver en el mapa</button>' : ''}<button class="btn pri" type="button" id="ce">Cerrar</button></div>`;
+    g0.innerHTML = `<h2 style="margin:0">${esc(mayus(f))} · ${esc(mayus(corto(c)))}</h2><p class="sub">${L0.length} lugares de entrega</p><ul>${L0.slice().sort((a, b) => a.c.localeCompare(b.c)).map(p => `<li><b>${esc(p.c)}</b><br>${esc(p.d)}<br><span class="sub">${T[p.e]}</span>${avisa(p)}</li>`).join('')}</ul><div class="dos">${hay ? '<button class="btn" type="button" id="im">Ver en el mapa</button>' : ''}<button class="btn pri" type="button" id="ce">Cerrar</button></div>`;
     $('ce').onclick = () => g0.close();
     if (hay) $('im').onclick = () => { g0.close(); $('v').value = c; $('z').value = f; if ($('e').value === 'falta') $('e').value = ''; ver(false); };
     g0.showModal(); g0.scrollTop = 0;
@@ -107,9 +111,11 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const pinta = encuadra => {
     if (cuadro) return tabla();
     resaltar($('z').value);
-    const v = $('v').value, z = $('z').value, e = $('e').value, k = $('k').value, q = norm($('q').value).split(/\s+/).filter(Boolean);
+    const v = $('v').value, z = $('z').value, e = $('e').value, fu = e === 'fuera', k = fu ? 'f' : $('k').value, q = norm($('q').value).split(/\s+/).filter(Boolean);
+    $('k').disabled = fu;
+    const color = a => k === 'v' ? cv[a[0].v] : fu ? LEJ[a.some(x => lej(x) === 'l') ? 'l' : 'c'][1] : EST[a[0].e][1];
     const base = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
-    const ver = base.filter(p => p.e !== 'falta' && (!e || p.e === e)), sin = base.filter(p => p.e === 'falta').length;
+    const ver = base.filter(p => p.e !== 'falta' && pasa(p, e)), sin = base.filter(p => p.e === 'falta').length;
     // Varios clientes en el mismo punto (mercados): un solo marcador con la lista.
     const gr = {}; ver.forEach(p => { const t = (+p.lat).toFixed(5) + ',' + (+p.lng).toFixed(5); (gr[t] = gr[t] || []).push(p); });
     g.clearLayers();
@@ -117,16 +123,17 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
       const en = [+p.lat, +p.lng], ra = a.length > 1 ? 10 : 7;
       // Borde blanco con filo oscuro: el punto resalta sobre cualquier color del mapa.
       L.circleMarker(en, { radius: ra + 2, stroke: false, fillColor: '#1c2430', fillOpacity: .75, interactive: false }).addTo(g);
-      L.circleMarker(en, { radius: ra, color: '#fff', weight: 2, fillColor: k === 'v' ? cv[p.v] : EST[p.e][1], fillOpacity: 1 }).addTo(g)
-        .bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}</div>`).join('')}<p style="margin:8px 0 0"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${t}">Abrir en Google Maps</a></p>`, { maxHeight: 240 }); });
-    $('n').textContent = `${ver.length} en el mapa · ${sin} sin ubicación todavía (no se pueden mostrar)`;
-    const c = {}; ver.forEach(p => { const x = k === 'v' ? p.v : p.e; c[x] = (c[x] || 0) + 1; });
-    $('y').innerHTML = Object.keys(c).sort().map(x => k === 'v' ? `<button data-v="${esc(x)}"><i style="background:${cv[x]}"></i>${esc(mayus(corto(x)))} (${c[x]})</button>` : `<span style="padding:6px 0"><i style="background:${EST[x][1]}"></i>${EST[x][0]} (${c[x]})</span>`).join('');
+      L.circleMarker(en, { radius: ra, color: '#fff', weight: 2, fillColor: color(a), fillOpacity: 1 }).addTo(g)
+        .bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}${avisa(x)}</div>`).join('')}<p style="margin:8px 0 0"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${t}">Abrir en Google Maps</a></p>`, { maxHeight: 240 }); });
+    $('n').textContent = fu ? `${ver.length} clientes con el punto fuera del distrito inscrito. Puede estar mal el punto o el distrito. Toca uno para ver el detalle.` : `${ver.length} en el mapa · ${sin} sin ubicación todavía (no se pueden mostrar)`;
+    const c = {}; ver.forEach(p => { const x = k === 'v' ? p.v : fu ? lej(p) : p.e; c[x] = (c[x] || 0) + 1; });
+    $('y').innerHTML = Object.keys(c).sort().map(x => fu ? `<span style="padding:6px 0"><i style="background:${LEJ[x][1]}"></i>${LEJ[x][0]} (${c[x]})</span>` : k === 'v' ? `<button data-v="${esc(x)}"><i style="background:${cv[x]}"></i>${esc(mayus(corto(x)))} (${c[x]})</button>` : `<span style="padding:6px 0"><i style="background:${EST[x][1]}"></i>${EST[x][0]} (${c[x]})</span>`).join('');
     $('y').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { $('v').value = $('v').value ? '' : b.dataset.v; pinta(true); });
     if (encuadra && ver.length) mp.fitBounds(ver.map(p => [+p.lat, +p.lng]), { padding: [25, 25], maxZoom: 16 });
   };
   ['v', 'z', 'e'].forEach(i => $(i).onchange = () => pinta(true)); $('k').onchange = () => pinta(false); $('q').oninput = () => pinta(true);
   pinta(true);
+  resaltar.revisar(P).then(() => { const o = $('e').querySelector('[value=fuera]'), n = P.filter(p => p.f).length; o.textContent = `Fuera de su distrito (${n})`; o.hidden = o.disabled = !n; }).catch(e => console.warn('Distritos:', e));
 })();
 </script>
 </body>
