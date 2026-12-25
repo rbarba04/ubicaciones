@@ -11,7 +11,11 @@
 <meta name="apple-mobile-web-app-title" content="Ubicaciones">
 <title>Ubicaciones</title>
 <link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="maplibre-gl.css">
 <script src="leaflet.js"></script>
+<script defer src="maplibre-gl.js"></script>
+<script defer src="leaflet-maplibre-gl.js"></script>
+<script defer src="fondo.js?v=4"></script>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#1c2430;--muted:#5b6673;--line:#e1e5ea;--rojo:#c23b2f;--ambar:#9a6500;--verde:#1f7d4b;--azul:#1f63c4}
 *{box-sizing:border-box}
@@ -107,7 +111,9 @@ function coords(s) {
 }
 
 /* ---------- Pin ajustable: el pin queda fijo al centro y se mueve el mapa ---------- */
-const capa = (u, a, n) => L.tileLayer(u, { attribution: a, maxZoom: 20, maxNativeZoom: n });
+let mpPin = null;
+/** Libera el mapa anterior: el celular solo permite unos pocos mapas dibujados a la vez. */
+const quitaMapa = () => { if (mpPin) { const x = mpPin; mpPin = null; try { x.remove(); } catch (e) { /* ya no estaba */ } } };
 function pinHTML(gps) {
   return `<p style="margin:8px 0 0"><b>Mueve el mapa</b> hasta que la punta del pin quede en la puerta donde se entrega.</p>
   <div class="mapa"><div id="mp"></div><svg class="pin" viewBox="0 0 38 50" aria-hidden="true"><path d="M19 49C19 49 36 29 36 18A17 17 0 1 0 2 18C2 29 19 49 19 49Z" fill="#d62d20" stroke="#fff" stroke-width="2"/><circle cx="19" cy="18" r="6" fill="#fff"/></svg></div>
@@ -125,14 +131,26 @@ function pinMapa(u, gps, ref) {
   };
   texto();
   if (!window.L) { m.querySelector('.mapa').outerHTML = mapa(u); m.querySelector('.dos').remove(); return () => ({ pos: ini, movido: false }); }
+  quitaMapa();
   const mp = L.map('mp', { center: ini, zoom: 18, inertia: false, touchZoom: 'center', scrollWheelZoom: 'center', doubleClickZoom: 'center', bounceAtZoomLimits: false });
   mp.attributionControl.setPrefix(false);
-  const calle = capa('https://tile.openstreetmap.org/{z}/{x}/{y}.png', '© OpenStreetMap', 19).addTo(mp);
-  const sat = capa('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', 'Imagen © Esri, Maxar', 18);
+  mpPin = mp;
+  // De cerca se ven los edificios y todos los negocios con nombre: ayudan a reconocer la puerta.
+  mp.once('fondogl', () => {
+    const g = mp.fondoGL;
+    try {
+      g.setLayerZoomRange('building', 13, 24); g.setPaintProperty('building', 'fill-color', '#e2ddd6'); g.setPaintProperty('building', 'fill-outline-color', '#b9b1a6');
+      g.setFilter('poi_r1', ['all', ['==', ['geometry-type'], 'Point'], ['has', 'name']]); g.setLayoutProperty('poi_r1', 'text-font', ['Noto Sans Regular']); g.setPaintProperty('poi_r1', 'text-color', '#8a4b00');
+    } catch (e) { console.warn('Detalle del mapa:', e); }
+  });
+  // Mismo fondo que el mapa de la PC. Los archivos bajan aparte: si aún faltan, espera a que lleguen.
+  const fondo = () => { if (mpPin === mp && window.fondoMapa) fondoMapa(mp); };
+  if (document.readyState === 'complete') fondo(); else addEventListener('load', fondo, { once: true });
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: 'Imagen © Esri, Maxar', maxZoom: 20, maxNativeZoom: 18, zIndex: 10 });
   if (gps) { L.circle(ini, { radius: u.prec, color: '#1f63c4', weight: 1, fillOpacity: .1, interactive: false }).addTo(mp); L.circleMarker(ini, { radius: 7, color: '#fff', weight: 2, fillColor: '#1f63c4', fillOpacity: 1, interactive: false }).addTo(mp); }
   mp.on('move', () => { const c = mp.getCenter(), x = metros(ini, c); d = x < 2 ? 0 : x; pos = d ? { lat: +c.lat.toFixed(6), lng: +c.lng.toFixed(6) } : ini; texto(); });
   const b = m.querySelector('#sat');
-  b.onclick = () => { const s = mp.hasLayer(sat); mp.removeLayer(s ? sat : calle); (s ? calle : sat).addTo(mp); b.textContent = s ? 'Ver satélite' : 'Ver calles'; };
+  b.onclick = () => { const s = mp.hasLayer(sat); s ? mp.removeLayer(sat) : sat.addTo(mp); b.textContent = s ? 'Ver satélite' : 'Ver calles'; };
   m.querySelector('#cen').onclick = () => mp.setView(ini, 18, { animate: false });
   return () => ({ pos, movido: d > 0 });
 }
@@ -166,6 +184,7 @@ function aplicarCola() {
 }
 
 function lista() {
+  quitaMapa();
   actual = null;
   const n = { falta: 0, confirmar: 0, listo: 0 }; D.puntos.forEach(p => n[p.estado]++);
   const tot = D.puntos.length, cola = leer(COLA, []).length;
@@ -193,7 +212,7 @@ function filas() {
 window.onpopstate = () => { if (D && D.puntos) lista(); };
 
 function ficha(p, msg) {
-  actual = p; scrollTo(0, 0);
+  quitaMapa(); actual = p; scrollTo(0, 0);
   const tel = /^9\d{8}$/.test(p.tel) ? '51' + p.tel : '';
   const link = location.href.split('#')[0] + '#c=' + p.c;
   const wa = 'https://wa.me/' + tel + '?text=' + encodeURIComponent('Hola, para entregar bien su pedido necesitamos la ubicación de su local. Por favor abra este enlace cuando esté en el local y toque "Enviar mi ubicación": ' + link);
@@ -250,6 +269,7 @@ async function vistaCliente() {
   if (!r.ok) return error(r.error);
   if (r.listo) return gracias();
   const pinta = msg => {
+    quitaMapa();
     m.innerHTML = `<h1>Ubicación para su entrega</h1><p class="sub">${esc(r.cliente)}</p><div class="caja">Dirección registrada:<br><b>${esc(r.dir)}</b></div>
     <p>Toque el botón <b>estando en el local</b> donde recibe sus pedidos. Solo se envía el punto en el mapa, una vez.</p>
     ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}<button class="btn pri" id="g">Enviar mi ubicación</button>`;
@@ -271,7 +291,7 @@ async function vistaCliente() {
   };
   pinta();
 }
-const gracias = () => { m.innerHTML = '<div class="aviso bien"><h1>¡Gracias!</h1>Ya tenemos la ubicación de su local para la entrega.</div>'; };
+const gracias = () => { quitaMapa(); m.innerHTML = '<div class="aviso bien"><h1>¡Gracias!</h1>Ya tenemos la ubicación de su local para la entrega.</div>'; };
 
 /* ---------- Gerencia ---------- */
 function gerencia() {
