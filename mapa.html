@@ -28,7 +28,10 @@ main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10p
 .ley{display:flex;gap:4px 12px;overflow-x:auto;padding:8px 0;font-size:13px;white-space:nowrap}
 .ley button{font:inherit;color:inherit;background:none;border:0;padding:6px 0;min-height:32px}
 .ley i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
-@media(min-width:760px){.ley{flex-wrap:wrap}}main.lleno h1{display:none}.sub{margin:2px 0}.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif}
+@media(min-width:760px){.ley{flex-wrap:wrap}}main.lleno h1,main.dentro h1{display:none}
+/* En PC: pestañas y filtros en una sola fila, para dejarle el alto al mapa. */
+@media(min-width:900px){.cab{display:flex;align-items:center;gap:14px}.cab h1{margin:0}.cab .tabs{margin:0}.cab .fil{flex:1;margin:0;grid-template-columns:repeat(5,minmax(0,1fr))}.inf{display:flex;justify-content:space-between;gap:16px;margin-top:4px}.ley{padding:4px 0 0;gap:0 12px}.ley button{min-height:26px;padding:3px 0}main{padding:8px 10px}}
+.sub{margin:2px 0}.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif}
 .tabs{display:flex;gap:6px;margin:8px 0 0}.tabs button{font:600 15px system-ui,sans-serif;padding:8px 18px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#1c2430;cursor:pointer}.tabs button[aria-pressed=true]{background:#1f3a5f;color:#fff;border-color:#1f3a5f}
 #cu{flex:1;min-height:260px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;color:#1c2430}
 #cu table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%}#cu th,#cu td{padding:6px 8px;text-align:center;border-bottom:1px solid #e3e7ec;border-right:1px solid #eef1f4}
@@ -69,11 +72,12 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   r.puntos.forEach(p => { p.z = nz[norm(p.z)]; });
   const P = r.puntos, vs = [...new Set(P.map(p => p.v))].sort(), ds = [...new Set(P.map(p => p.z).filter(Boolean))].sort(), cv = Object.fromEntries(vs.map((v, i) => [v, COL[i % COL.length]]));
   const op = (a, t) => `<option value="">${t}</option>` + a.map(x => `<option value="${esc(x)}">${esc(mayus(x))}</option>`).join('');
-  m.innerHTML = `<h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div><p class="sub" id="n"></p>
+  m.classList.toggle('dentro', window.parent !== window);
+  m.innerHTML = `<div class="cab"><h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div>
   <div class="fil"><select id="v" aria-label="Vendedor">${op(vs, 'Todos los vendedores')}</select><select id="z" aria-label="Distrito">${op(ds, 'Todos los distritos')}</select>
   <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option><option value="aprox" hidden disabled>Solo aproximados</option><option value="fuera" hidden disabled>Fuera de su distrito</option><option value="falta" hidden disabled>Solo sin ubicación</option></select>
   <select id="k" aria-label="Color"><option value="v">Color por vendedor</option><option value="e">Color por estado</option></select>
-  <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><p class="sub" id="ac"></p><dialog id="dg"></dialog>`;
+  <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div></div><div class="inf"><p class="sub" id="n"></p><p class="sub" id="ac"></p></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><dialog id="dg"></dialog>`;
   const $ = i => m.querySelector('#' + i);
   const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
   negociosMapa(mp, '#5b6673', true);
