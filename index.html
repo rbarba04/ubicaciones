@@ -185,7 +185,7 @@ function filas() {
   const w = norm(q).split(/\s+/).filter(Boolean), l = m.querySelector('#l');
   // Al buscar se mira en las tres pestañas.
   const r = D.puntos.filter(p => w.length ? w.every(x => norm(p.cliente + ' ' + p.dir + ' ' + p.dist).includes(x)) : p.estado === tab);
-  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}</span></button>`).join('')
+  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.az ? 'Aproximado, solo la zona: mover a la puerta' : p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}</span></button>`).join('')
     || `<div class="caja">${w.length ? 'No hay clientes con ese nombre o dirección.' : tab === 'listo' ? 'Aún no hay ubicaciones guardadas.' : 'No queda ninguno aquí.'}</div>`;
   if (r.length > tope) { l.insertAdjacentHTML('beforeend', `<button class="btn">Ver más (${r.length - tope})</button>`); l.lastChild.onclick = () => { tope += 40; filas(); }; }
   l.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { history.pushState({ f: 1 }, ''); ficha(D.puntos.find(p => p.id === b.dataset.id)); });
@@ -201,7 +201,7 @@ function ficha(p, msg) {
   <div class="e ${p.estado}">${p.ap ? 'Aproximado' : TXT[p.estado]}${p.dia ? ' · Visita: ' + esc(p.dia) : ''}</div>
   ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
   ${p.estado === 'falta' ? '' : mapa(p) + `<a class="btn" target="_blank" rel="noopener" href="${ir(p)}">Abrir en Google Maps</a>`}
-  ${p.ap ? '<div class="aviso"><b>Punto aproximado.</b> Se calculó por la dirección y puede estar a varias cuadras o más lejos. Muévelo a la puerta donde se entrega.</div><button class="btn pri" id="aj">Mover el pin a la puerta</button><button class="btn" id="si">Ya está en la puerta</button>' : p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
+  ${p.ap ? '<div class="aviso"><b>Punto aproximado.</b> ' + (p.az ? 'Solo marca la calle o la zona: puede estar a más de 1 km. Muévelo a la puerta o toma la ubicación en el local.' : 'Se calculó por la dirección y puede estar a varias cuadras o más lejos. Muévelo a la puerta donde se entrega.') + '</div><button class="btn pri" id="aj">Mover el pin a la puerta</button><button class="btn" id="si">Ya está en la puerta</button>' : p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
   ${p.estado === 'falta' || p.ap ? '' : '<button class="btn" id="aj">Mover el pin a la puerta</button>'}
   <button class="btn ${p.estado === 'falta' ? 'pri' : ''}" id="g">${p.estado === 'falta' ? 'Estoy en el local: tomar ubicación' : 'Estoy en el local: tomar de nuevo'}</button>
   ${p.estado === 'listo' ? '' : `<a class="btn wa" target="_blank" rel="noopener" href="${esc(wa)}">Pedir ubicación por WhatsApp</a>`}
