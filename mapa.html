@@ -17,7 +17,7 @@
 <script src="maplibre-gl.js"></script>
 <script src="leaflet-maplibre-gl.js"></script>
 <script src="fondo.js?v=3"></script>
-<script src="distritos.js?v=2"></script>
+<script src="distritos.js?v=3"></script>
 <script src="pantalla.js?v=3"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
@@ -33,6 +33,7 @@ main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10p
 #cu table{border-collapse:separate;border-spacing:0;font-size:13px;width:100%}#cu th,#cu td{padding:6px 8px;text-align:center;border-bottom:1px solid #e3e7ec;border-right:1px solid #eef1f4}
 #cu thead th{position:sticky;top:0;z-index:2;background:#1f3a5f;color:#fff;font-weight:600;vertical-align:bottom;min-width:62px}#cu tbody th,#cu tfoot th{position:sticky;left:0;z-index:1;background:#fff;text-align:left;font-weight:500;white-space:nowrap}#cu thead th:first-child{left:0;z-index:3;text-align:left}
 #cu .t{font-weight:700;background:#eef2f6}#cu tfoot th,#cu tfoot td{position:sticky;bottom:0;background:#e2e8ef;font-weight:700}#cu td button{font:inherit;color:inherit;background:none;border:0;width:100%;min-height:26px;cursor:pointer;text-decoration:underline;text-decoration-color:rgba(28,36,48,.25);text-underline-offset:3px}
+.num span{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px rgba(28,36,48,.8);font:700 12px system-ui,sans-serif}
 @media(max-width:600px){#cu tbody th,#cu thead th:first-child,#cu tfoot th{max-width:112px;white-space:normal}}
 dialog{border:0;border-radius:14px;padding:16px;width:min(640px,94vw);max-height:84vh;color:#1c2430;background:#fff}dialog::backdrop{background:rgba(0,0,0,.45)}dialog li{margin:0 0 10px}dialog ul{padding-left:18px;margin:12px 0}[hidden]{display:none!important}
 </style>
@@ -78,6 +79,9 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   pantallaCompleta(mp, m);
   const resaltar = distritosMapa(mp, n => mayus(nz[norm(n)] || n));
   const g = L.layerGroup().addTo(mp);
+  // Si el mapa todavía se está moviendo, espera a que termine: Leaflet ignora el pedido a mitad de la animación.
+  let meta = null;
+  const encaja = b => { meta = b; if (mp._animatingZoom) mp.once('zoomend', () => { if (meta === b) encaja(b); }); else mp.fitBounds(b, { padding: [25, 25], maxZoom: 16, animate: false }); };
   let cuadro = false;
   const pasa = (p, e) => !e || (e === 'fuera' ? !!p.f : p.e === e);
   const dist = x => x >= 1000 ? (x / 1000).toFixed(1) + ' km' : x + ' m';
@@ -114,26 +118,34 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     const v = $('v').value, z = $('z').value, e = $('e').value, fu = e === 'fuera', k = fu ? 'f' : $('k').value, q = norm($('q').value).split(/\s+/).filter(Boolean);
     $('k').disabled = fu;
     const color = a => k === 'v' ? cv[a[0].v] : fu ? LEJ[a.some(x => lej(x) === 'l') ? 'l' : 'c'][1] : EST[a[0].e][1];
-    const base = P.filter(p => (!v || p.v === v) && (!z || p.z === z) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
+    // Con un distrito elegido entran también los inscritos en otro cuyo punto cae ahí.
+    const zk = z && resaltar.clave(z), cae = p => !!p.f && p.f.k === zk;
+    const base = P.filter(p => (!v || p.v === v) && (!z || p.z === z || cae(p)) && q.every(w => norm(p.c + ' ' + p.d).includes(w)));
     const ver = base.filter(p => p.e !== 'falta' && pasa(p, e)), sin = base.filter(p => p.e === 'falta').length;
-    // Varios clientes en el mismo punto (mercados): un solo marcador con la lista.
-    const gr = {}; ver.forEach(p => { const t = (+p.lat).toFixed(5) + ',' + (+p.lng).toFixed(5); (gr[t] = gr[t] || []).push(p); });
+    // Clientes a menos de 30 m (mercados, galerías): un solo círculo con cuántos son y la lista.
+    const gr = []; ver.forEach(p => { const y = +p.lat, x = +p.lng, q = gr.find(a => Math.hypot((a[0].lat - y) * 111320, (a[0].lng - x) * 108850) < 30); if (q) q.push(p); else gr.push([p]); });
+    let mez = false;
     g.clearLayers();
-    Object.keys(gr).forEach(t => { const a = gr[t], p = a[0];
-      const en = [+p.lat, +p.lng], ra = a.length > 1 ? 10 : 7;
-      // Borde blanco con filo oscuro: el punto resalta sobre cualquier color del mapa.
-      L.circleMarker(en, { radius: ra + 2, stroke: false, fillColor: '#1c2430', fillOpacity: .75, interactive: false }).addTo(g);
-      L.circleMarker(en, { radius: ra, color: '#fff', weight: 2, fillColor: color(a), fillOpacity: 1 }).addTo(g)
-        .bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}${avisa(x)}</div>`).join('')}<p style="margin:8px 0 0"><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${t}">Abrir en Google Maps</a></p>`, { maxHeight: 240 }); });
-    $('n').textContent = fu ? `${ver.length} clientes con el punto fuera del distrito inscrito. Puede estar mal el punto o el distrito. Toca uno para ver el detalle.` : `${ver.length} en el mapa · ${sin} sin ubicación todavía (no se pueden mostrar)`;
+    gr.forEach(a => { const p = a[0];
+      const en = [+p.lat, +p.lng], cs = new Set(a.map(x => color([x]))), mx = k === 'v' && cs.size > 1; if (mx) mez = true;
+      const cf = mx ? '#fff' : color(a), osc = mx || ['#ffc400', '#f0b400', '#35c759', '#ff8093'].includes(cf);
+      // Borde blanco con filo oscuro: el punto resalta sobre cualquier color del mapa. Si son varios, lleva cuántos.
+      if (a.length === 1) L.circleMarker(en, { radius: 9, stroke: false, fillColor: '#1c2430', fillOpacity: .75, interactive: false }).addTo(g);
+      const mk = a.length > 1 ? L.marker(en, { alt: a.length + ' clientes', icon: L.divIcon({ className: 'num', html: `<span style="background:${cf};color:${osc ? '#1c2430' : '#fff'}">${a.length}</span>`, iconSize: [26, 26] }) })
+        : L.circleMarker(en, { radius: 7, color: '#fff', weight: 2, fillColor: cf, fillOpacity: 1 });
+      mk.addTo(g).bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[x.e][0]}${avisa(x)}<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${+x.lat},${+x.lng}">Abrir en Google Maps</a></div>`).join('')}`, { maxHeight: 240 });
+    });
+    const aj = z ? ver.filter(p => p.z !== z).length : 0;
+    $('n').textContent = fu ? `${ver.length} clientes con el punto fuera del distrito inscrito. Puede estar mal el punto o el distrito. Toca uno para ver el detalle.` : `${ver.length} en el mapa${aj ? ` (${aj} inscrito${aj > 1 ? 's' : ''} en otro distrito, pero su punto cae aquí)` : ''} · ${sin} sin ubicación todavía (no se pueden mostrar)`;
     const c = {}; ver.forEach(p => { const x = k === 'v' ? p.v : fu ? lej(p) : p.e; c[x] = (c[x] || 0) + 1; });
-    $('y').innerHTML = Object.keys(c).sort().map(x => fu ? `<span style="padding:6px 0"><i style="background:${LEJ[x][1]}"></i>${LEJ[x][0]} (${c[x]})</span>` : k === 'v' ? `<button data-v="${esc(x)}"><i style="background:${cv[x]}"></i>${esc(mayus(corto(x)))} (${c[x]})</button>` : `<span style="padding:6px 0"><i style="background:${EST[x][1]}"></i>${EST[x][0]} (${c[x]})</span>`).join('');
+    $('y').innerHTML = Object.keys(c).sort().map(x => fu ? `<span style="padding:6px 0"><i style="background:${LEJ[x][1]}"></i>${LEJ[x][0]} (${c[x]})</span>` : k === 'v' ? `<button data-v="${esc(x)}"><i style="background:${cv[x]}"></i>${esc(mayus(corto(x)))} (${c[x]})</button>` : `<span style="padding:6px 0"><i style="background:${EST[x][1]}"></i>${EST[x][0]} (${c[x]})</span>`).join('') + (mez ? '<span style="padding:6px 0"><i style="background:#fff;border-color:#1c2430"></i>Varios vendedores en el mismo lugar</span>' : '');
     $('y').querySelectorAll('[data-v]').forEach(b => b.onclick = () => { $('v').value = $('v').value ? '' : b.dataset.v; pinta(true); });
-    if (encuadra && ver.length) mp.fitBounds(ver.map(p => [+p.lat, +p.lng]), { padding: [25, 25], maxZoom: 16 });
+    mp.invalidateSize({ animate: false });
+    if (encuadra && ver.length) encaja(ver.map(p => [+p.lat, +p.lng]));
   };
   ['v', 'z', 'e'].forEach(i => $(i).onchange = () => pinta(true)); $('k').onchange = () => pinta(false); $('q').oninput = () => pinta(true);
   pinta(true);
-  resaltar.revisar(P).then(() => { const o = $('e').querySelector('[value=fuera]'), n = P.filter(p => p.f).length; o.textContent = `Fuera de su distrito (${n})`; o.hidden = o.disabled = !n; }).catch(e => console.warn('Distritos:', e));
+  resaltar.revisar(P).then(() => { const o = $('e').querySelector('[value=fuera]'), n = P.filter(p => p.f).length; o.textContent = `Fuera de su distrito (${n})`; o.hidden = o.disabled = !n; if (!cuadro && $('z').value) pinta(false); }).catch(e => console.warn('Distritos:', e));
 })();
 </script>
 </body>

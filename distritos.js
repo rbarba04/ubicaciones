@@ -44,14 +44,15 @@ function distritosMapa(mp, nombre) {
   const resaltar = z => { sel = nz(z); aplicar(); };
   // revisar(puntos): marca en p.f los que caen fuera del distrito inscrito (p.z): { en: distrito real, m: metros hasta el inscrito }.
   resaltar.revisar = async L0 => {
-    const D = {}; (await datos).features.forEach(f => { if (f.geometry.type !== 'Point') D[f.properties.k] = { t: f.properties.t, r: f.geometry.coordinates.flat() }; });
+    const D = {}; (await datos).features.forEach(f => { if (f.geometry.type !== 'Point') D[f.properties.k] = { k: f.properties.k, t: f.properties.t, r: f.geometry.coordinates.flat() }; });
     const dentro = (x, y, R) => { let k = false; R.forEach(r => { for (let i = 1; i < r.length; i++) { const a = r[i - 1], b = r[i]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) k = !k; } }); return k; };
     const metros = (x, y, R) => { const K = 111320, C = K * Math.cos(y * Math.PI / 180); let m = Infinity; R.forEach(r => { for (let i = 1; i < r.length; i++) { const a = (r[i - 1][0] - x) * C, b = (r[i - 1][1] - y) * K, u = (r[i][0] - x) * C - a, v = (r[i][1] - y) * K - b, l = u * u + v * v, t = l ? Math.max(0, Math.min(1, -(a * u + b * v) / l)) : 0; m = Math.min(m, Math.hypot(a + t * u, b + t * v)); } }); return Math.round(m); };
     L0.forEach(p => {
       if (p.lat === '' || p.lat == null || !p.z) return;
       const x = +p.lng, y = +p.lat, s = D[nz(p.z)]; if (s && dentro(x, y, s.r)) return;
-      const e = Object.values(D).find(d => d !== s && dentro(x, y, d.r)); if (s || e) p.f = { en: e ? e.t : '', m: s ? metros(x, y, s.r) : null };
+      const e = Object.values(D).find(d => d !== s && dentro(x, y, d.r)); if (s || e) p.f = { en: e ? e.t : '', k: e ? e.k : '', m: s ? metros(x, y, s.r) : null };
     });
   };
+  resaltar.clave = nz;
   return resaltar;
 }
