@@ -17,6 +17,7 @@
 <script src="maplibre-gl.js"></script>
 <script src="leaflet-maplibre-gl.js"></script>
 <script src="fondo.js?v=4"></script>
+<script src="negocios.js?v=1"></script>
 <script src="distritos.js?v=4"></script>
 <script src="pantalla.js?v=3"></script>
 <style>
@@ -75,6 +76,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   <input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente"></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><p class="sub" id="ac"></p><dialog id="dg"></dialog>`;
   const $ = i => m.querySelector('#' + i);
   const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
+  negociosMapa(mp, '#5b6673', true);
   fondoMapa(mp);
   pantallaCompleta(mp, m);
   const resaltar = distritosMapa(mp, n => mayus(nz[norm(n)] || n));
