@@ -12,7 +12,7 @@ function fondoMapa(mp) {
   mp.on('unload', () => { cambiado = true; });
   mp.setMaxZoom(19);
   try {
-    g = L.maplibreGL({ style: 'estilo.json?v=1', attributionControl: false }).addTo(mp);
+    g = L.maplibreGL({ style: 'estilo.json?v=2', attributionControl: false }).addTo(mp);
     mp.attributionControl.addAttribution('OpenFreeMap © OpenMapTiles © OpenStreetMap');
     g.getMaplibreMap().once('load', () => { listo = true; if (cambiado) return; mp.fondoGL = g.getMaplibreMap(); mp.fire('fondogl'); });
     setTimeout(simple, 15000);

@@ -4,7 +4,7 @@
 function distritosMapa(mp, nombre) {
   'use strict';
   const nz = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^CERCADO DE LIMA$/, 'LIMA').trim();
-  const datos = fetch('distritos.json?v=1').then(r => r.json()).then(j => { j.features.forEach(f => { f.properties.k = nz(f.properties.n); f.properties.t = nombre(f.properties.n); }); return j; });
+  const datos = fetch('distritos.json?v=2').then(r => r.json()).then(j => { j.features.forEach(f => { f.properties.k = nz(f.properties.n); f.properties.t = nombre(f.properties.n); }); return j; });
   let gl = null, capa = null, van = true, sel = '';
   const uno = (si, no, base) => sel ? ['case', ['==', ['get', 'k'], sel], si, no] : base;
   const aplicar = () => {
