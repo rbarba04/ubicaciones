@@ -52,6 +52,10 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   let r;
   try { r = await api({ a: 'mapa', v: V }); } catch (e) { r = { error: 'No hay conexión. Recarga la página.' }; }
   if (!r.ok || !window.L) { m.innerHTML = `<div class="aviso mal">${esc(r.error || 'No se pudo cargar el mapa. Recarga la página.')}</div>`; return; }
+  // El mismo distrito escrito con y sin tilde (o con un signo de más al final) se agrupa con el nombre con tilde.
+  const nz = {}, lz = z => String(z || '').replace(/[^\p{L}]+$/u, '').trim(), til = z => (z.match(/[^\x00-\x7f]/g) || []).length;
+  r.puntos.forEach(p => { p.z = lz(p.z); const k = norm(p.z); if (!nz[k] || til(p.z) > til(nz[k])) nz[k] = p.z; });
+  r.puntos.forEach(p => { p.z = nz[norm(p.z)]; });
   const P = r.puntos, vs = [...new Set(P.map(p => p.v))].sort(), ds = [...new Set(P.map(p => p.z).filter(Boolean))].sort(), cv = Object.fromEntries(vs.map((v, i) => [v, COL[i % COL.length]]));
   const op = (a, t) => `<option value="">${t}</option>` + a.map(x => `<option value="${esc(x)}">${esc(mayus(x))}</option>`).join('');
   m.innerHTML = `<h1>Mapa de clientes</h1><p class="sub" id="n"></p>
