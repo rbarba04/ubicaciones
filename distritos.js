@@ -1,12 +1,12 @@
 /* Contorno de los distritos de Lima y Callao (distritos.json, ver pruebas/distritos.py).
    Cada distrito lleva su color por dentro de su límite, así dos vecinos nunca se tapan.
-   nombre(n): cómo mostrar el distrito. Devuelve resaltar(distrito) para destacar uno; vacío los muestra todos. */
+   nombre(n): cómo mostrar el distrito. Devuelve resaltar(distrito o lista) para destacar uno o varios; vacío los muestra todos. */
 function distritosMapa(mp, nombre) {
   'use strict';
   const nz = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^CERCADO DE LIMA$/, 'LIMA').trim();
   const datos = fetch('distritos.json?v=2').then(r => r.json()).then(j => { j.features.forEach(f => { f.properties.k = nz(f.properties.n); f.properties.t = nombre(f.properties.n); }); return j; });
-  let gl = null, capa = null, van = window.verDistritos !== false, sel = '';
-  const uno = (si, no, base) => sel ? ['case', ['==', ['get', 'k'], sel], si, no] : base;
+  let gl = null, capa = null, van = window.verDistritos !== false, sel = [];
+  const uno = (si, no, base) => sel.length ? ['case', ['in', ['get', 'k'], ['literal', sel]], si, no] : base;
   const aplicar = () => {
     if (gl) {
       ['dis-f', 'dis-l', 'dis-t'].forEach(i => gl.setLayoutProperty(i, 'visibility', van ? 'visible' : 'none'));
@@ -14,7 +14,7 @@ function distritosMapa(mp, nombre) {
       gl.setPaintProperty('dis-f', 'fill-opacity', uno(.2, .04, .12)); gl.setPaintProperty('dis-l', 'line-opacity', uno(1, .4, .95)); gl.setPaintProperty('dis-t', 'text-opacity', uno(1, .5, 1));
     } else if (capa) {
       if (van) capa.addTo(mp); else mp.removeLayer(capa);
-      capa.setStyle(f => { const s = !sel || f.properties.k === sel; return { color: f.properties.c, weight: s ? 2.5 : 1, opacity: s ? .95 : .4, fillOpacity: sel ? (s ? .2 : .04) : .12 }; });
+      capa.setStyle(f => { const s = !sel.length || sel.includes(f.properties.k); return { color: f.properties.c, weight: s ? 2.5 : 1, opacity: s ? .95 : .4, fillOpacity: sel.length ? (s ? .2 : .04) : .12 }; });
     }
   };
   // Con el fondo nuevo: van debajo de los nombres de calles. Con el fondo simple: capa normal bajo los puntos.
@@ -41,7 +41,7 @@ function distritosMapa(mp, nombre) {
     L.DomEvent.disableClickPropagation(b); b.onclick = () => { window.verDistritos = van = !van; p(); aplicar(); }; return b;
   } });
   mp.addControl(new K());
-  const resaltar = z => { sel = nz(z); aplicar(); };
+  const resaltar = z => { sel = [].concat(z || []).map(nz).filter(Boolean); aplicar(); };
   // revisar(puntos): marca en p.f los que caen fuera del distrito inscrito (p.z): { en: distrito real, m: metros hasta el inscrito }.
   resaltar.revisar = async L0 => {
     const D = {}; (await datos).features.forEach(f => { if (f.geometry.type !== 'Point') D[f.properties.k] = { k: f.properties.k, t: f.properties.t, r: f.geometry.coordinates.flat() }; });
