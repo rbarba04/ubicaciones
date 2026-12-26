@@ -30,7 +30,7 @@ main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10p
 .ley i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px;border:1px solid rgba(0,0,0,.25)}
 @media(min-width:760px){.ley{flex-wrap:wrap}}main.lleno h1,main.dentro h1{display:none}
 /* En PC: pestañas y filtros en una sola fila, para dejarle el alto al mapa. */
-@media(min-width:900px){.cab{display:flex;align-items:center;gap:14px}.cab h1{margin:0}.cab .tabs{margin:0}.cab .fil{flex:1;margin:0;grid-template-columns:repeat(5,minmax(0,1fr))}.inf{display:flex;justify-content:space-between;gap:16px;margin-top:4px}.ley{padding:4px 0 0;gap:0 12px}.ley button{min-height:26px;padding:3px 0}main{padding:8px 10px}}
+@media(min-width:900px){.cab{display:flex;align-items:center;gap:14px}.cab h1{margin:0}.cab .tabs{margin:0}.cab .fil{flex:1;margin:0;grid-template-columns:repeat(auto-fit,minmax(128px,1fr))}.inf{display:flex;justify-content:space-between;gap:16px;margin-top:4px}.ley{padding:4px 0 0;gap:0 12px}.ley button{min-height:26px;padding:3px 0}main{padding:8px 10px}}
 .sub{margin:2px 0}.leaflet-popup-content{font:14px/1.4 system-ui,sans-serif}
 .tabs{display:flex;gap:6px;margin:8px 0 0}.tabs button{font:600 15px system-ui,sans-serif;padding:8px 18px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:#fff;color:#1c2430;cursor:pointer}.tabs button[aria-pressed=true]{background:#1f3a5f;color:#fff;border-color:#1f3a5f}
 #cu{flex:1;min-height:260px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:#fff;color:#1c2430}
@@ -40,6 +40,8 @@ main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10p
 .num span{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1.5px rgba(28,36,48,.8);font:700 12px system-ui,sans-serif}
 @media(max-width:600px){#cu tbody th,#cu thead th:first-child,#cu tfoot th{max-width:112px;white-space:normal}}
 dialog{border:0;border-radius:14px;padding:16px;width:min(640px,94vw);max-height:84vh;color:#1c2430;background:#fff}dialog::backdrop{background:rgba(0,0,0,.45)}dialog li{margin:0 0 10px}dialog ul{padding-left:18px;margin:12px 0}[hidden]{display:none!important}
+/* Línea de venta: mismos botones que el dashboard. */
+.seg{display:flex;border:1px solid #c5ccd5;border-radius:18px;overflow:hidden;margin:8px 0 0}.seg button{flex:1;font:600 14px system-ui,sans-serif;min-height:38px;padding:7px 13px;border:0;background:#fff;color:#1c2430;cursor:pointer;white-space:nowrap}.seg button+button{border-left:1px solid #c5ccd5}.seg button[aria-pressed=true]{background:#1f63c4;color:#fff}.seg button:focus-visible{outline-offset:-3px}@media(min-width:900px){.seg{margin:0;flex:none}}
 /* Listas desplegables: vendedor y distrito (varios a la vez) y clientes mientras se escribe. */
 .mul{position:relative;min-width:0}.mul>button{width:100%;min-height:40px;text-align:left;font:15px system-ui,sans-serif;padding:9px 26px 9px 10px;border:1px solid #c5ccd5;border-radius:12px;background:#fff;color:#1c2430;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mul>button::after{content:'▾';position:absolute;right:10px;color:#5b6673}.mul>button.on{border-color:#1f3a5f;background:#e8eff8;font-weight:600}
 .pan{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:min(380px,92vw);max-height:min(62vh,460px);overflow:auto;background:#fff;color:#1c2430;border:1px solid #c5ccd5;border-radius:12px;box-shadow:0 8px 24px rgba(20,30,45,.25);padding:6px;font-size:14px}.pan.der{left:auto;right:0}
@@ -82,10 +84,14 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const P = r.puntos, vs = [...new Set(P.map(p => p.v))].sort(), ds = [...new Set(P.map(p => p.z).filter(Boolean))].sort(), cv = Object.fromEntries(vs.map((v, i) => [v, COL[i % COL.length]]));
   // Días sin comprar, contados hasta la última venta cargada.
   const hoy = r.act && r.act.ventas ? Date.parse(r.act.ventas.replace(/\//g, '-')) : Date.now(), hayS = P.some(p => p.s);
-  P.forEach(p => { const f = Date.parse(String(p.u).replace(/\//g, '-')); p.dd = f ? Math.max(0, Math.floor((hoy - f) / 864e5)) : 999; p.r = p.dd <= 30 ? 'a' : p.dd <= 60 ? 'b' : 'c'; });
-  const vta = p => p.u ? `Última compra: ${p.u.slice(8, 10)}/${p.u.slice(5, 7)}/${p.u.slice(0, 4)} (hace ${p.dd} día${p.dd === 1 ? '' : 's'})${p.m != null ? `: <b>${sol(p.m)}</b>` : ''}${hayS ? `<br>Compra total de 12 meses: <b>${sol(p.s)}</b>` : ''}` : '';
+  // Línea elegida: '' todas, 'MULTIMARCA' o 'A&B' (el sistema la llama ATC). En los lugares que compran las dos, venta y última compra pasan a ser las de esa línea.
+  let lin = ''; const LIN = { MULTIMARCA: 'Multimarca', 'A&B': 'ATC' }, enL = p => !lin || p.ls.includes(lin);
+  P.forEach(p => { p.ls = String(p.l || '').split(' | '); p.o = { s: p.s, u: p.u, m: p.m }; p.pl = Object.fromEntries(String(p.pl || '').split('|').filter(Boolean).map(t => { const x = t.split(';'); return [x[0], { s: +x[1], u: x[2], m: x[2] ? +x[3] : null }]; })); });
+  const calcula = () => P.forEach(p => { Object.assign(p, lin && p.pl[lin] || p.o); const f = Date.parse(String(p.u).replace(/\//g, '-')); p.dd = f ? Math.max(0, Math.floor((hoy - f) / 864e5)) : 999; p.r = p.dd <= 30 ? 'a' : p.dd <= 60 ? 'b' : 'c'; });
+  calcula();
+  const vta = p => p.u ? `Última compra: ${p.u.slice(8, 10)}/${p.u.slice(5, 7)}/${p.u.slice(0, 4)} (hace ${p.dd} día${p.dd === 1 ? '' : 's'})${p.m != null ? `: <b>${sol(p.m)}</b>` : ''}${hayS ? `<br>Compra total de 12 meses${lin ? ' (' + LIN[lin] + ')' : ''}: <b>${sol(p.s)}</b>` : ''}` : '';
   m.classList.toggle('dentro', window.parent !== window);
-  m.innerHTML = `<div class="cab"><h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div>
+  m.innerHTML = `<div class="cab"><h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div><div class="seg" id="l" role="group" aria-label="Línea de venta"><button type="button" value="" aria-pressed="true">Todas</button><button type="button" value="MULTIMARCA" aria-pressed="false">Multimarca</button><button type="button" value="A&amp;B" aria-pressed="false">ATC</button></div>
   <div class="fil"><div class="mul" id="v"></div><div class="mul" id="z"></div>
   <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option><option value="aprox" hidden disabled>Solo aproximados</option><option value="fuera" hidden disabled>Fuera de su distrito</option><option value="falta" hidden disabled>Solo sin ubicación</option><option value="ra">Compró en los últimos 30 días</option><option value="rb">Sin comprar hace 31 a 60 días</option><option value="rc">Sin comprar hace más de 60 días</option></select>
   <select id="k" aria-label="Color"><option value="v">Color por vendedor</option><option value="u">Ventas: última compra y tamaño</option><option value="e">Color por estado</option></select><select id="w" aria-label="Qué muestra el cuadro" hidden><option value="n">Número de clientes</option><option value="s">Venta de 12 meses (S/)</option><option value="c">Sin comprar hace más de 60 días</option></select>
@@ -94,16 +100,17 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   // Filtro con casillas: ninguna marcada equivale a todas.
   const cierra = x => m.querySelectorAll('.pan').forEach(p => { if (p !== x && !p.hidden) { p.hidden = true; const b = p.parentNode.querySelector('[aria-expanded]'); if (b) b.setAttribute('aria-expanded', false); } });
   const multi = (id, items, campo, que, todos) => {
-    const c = $(id), s = new Set(), tot = {}; P.forEach(p => { tot[p[campo]] = (tot[p[campo]] || 0) + 1; });
-    c.innerHTML = `<button type="button" aria-expanded="false" aria-label="${que}"></button><div class="pan" role="group" aria-label="${que}" hidden><div class="arr"><input type="search" placeholder="Buscar ${que.toLowerCase()}" aria-label="Buscar ${que.toLowerCase()}" autocomplete="off"><button type="button">Quitar todos</button></div>${items.map(x => `<label><input type="checkbox" value="${esc(x)}">${esc(mayus(x))}<span>${tot[x]}</span></label>`).join('')}</div>`;
+    const c = $(id), s = new Set();
+    c.innerHTML = `<button type="button" aria-expanded="false" aria-label="${que}"></button><div class="pan" role="group" aria-label="${que}" hidden><div class="arr"><input type="search" placeholder="Buscar ${que.toLowerCase()}" aria-label="Buscar ${que.toLowerCase()}" autocomplete="off"><button type="button">Quitar todos</button></div>${items.map(x => `<label><input type="checkbox" value="${esc(x)}">${esc(mayus(x))}<span></span></label>`).join('')}</div>`;
     const b = c.firstChild, pan = c.lastChild, bus = pan.querySelector('input'), qt = pan.querySelector('.arr button'), ch = [...pan.querySelectorAll('[type=checkbox]')];
     const rot = () => { b.textContent = !s.size ? todos : s.size === 1 ? mayus([...s][0]) : `${s.size} ${que.toLowerCase()}`; b.title = [...s].map(mayus).join(', '); b.classList.toggle('on', s.size > 0); b.setAttribute('aria-label', que + ': ' + b.textContent); qt.disabled = !s.size; ch.forEach(k => { k.checked = s.has(k.value); }); };
     const poner = l => { s.clear(); l.forEach(x => { if (items.includes(x)) s.add(x); }); rot(); };
-    const busca = () => { const q = norm(bus.value); ch.forEach(k => { k.parentNode.hidden = !norm(k.value).includes(q); }); };
+    const tot = {}, busca = () => { const q = norm(bus.value); ch.forEach(k => { k.parentNode.hidden = !norm(k.value).includes(q) || !tot[k.value] && !k.checked; }); };
+    const cuenta = () => { items.forEach(x => { tot[x] = 0; }); P.forEach(p => { if (enL(p) && p[campo]) tot[p[campo]]++; }); ch.forEach(k => { k.parentNode.lastChild.textContent = tot[k.value]; }); };
     b.onclick = () => { cierra(pan); pan.hidden = !pan.hidden; b.setAttribute('aria-expanded', !pan.hidden); if (!pan.hidden) { bus.value = ''; busca(); pan.scrollTop = 0; if (matchMedia('(hover:hover)').matches) bus.focus(); } };
     bus.oninput = busca; qt.onclick = () => { poner([]); pinta(true); };
     ch.forEach(k => { k.onchange = () => { if (k.checked) s.add(k.value); else s.delete(k.value); rot(); pinta(true); }; });
-    rot(); return { s, poner, ok: x => !s.size || s.has(x) };
+    rot(); cuenta(); return { s, poner, cuenta, ok: x => !s.size || s.has(x) };
   };
   const FV = multi('v', vs, 'v', 'Vendedores', 'Todos los vendedores'), FZ = multi('z', ds, 'z', 'Distritos', 'Todos los distritos');
   document.addEventListener('pointerdown', e => { if (!e.target.closest('.mul')) cierra(); });
@@ -116,9 +123,9 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   const sugiere = () => {
     const q = pal(), sg = $('sg'), C = {}; cierra(sg);
     if (!q.length || cli) { sg.hidden = true; $('q').setAttribute('aria-expanded', false); return; }
-    P.forEach(p => { if (FV.ok(p.v) && FZ.ok(p.z) && pasa(p, $('e').value) && q.every(w => norm(p.c).includes(w))) (C[p.k] = C[p.k] || []).push(p); });
+    P.forEach(p => { if (enL(p) && FV.ok(p.v) && FZ.ok(p.z) && pasa(p, $('e').value) && q.every(w => norm(p.c).includes(w))) (C[p.k] = C[p.k] || []).push(p); });
     const ini = k => k.startsWith(q[0]) ? 0 : (' ' + k).includes(' ' + q[0]) ? 1 : 2, l = Object.keys(C).sort((a, b) => ini(a) - ini(b) || a.localeCompare(b));
-    sg.innerHTML = l.slice(0, 60).map((k, i) => { const a = C[k], f = a.filter(p => p.e === 'falta').length, w = [...new Set(a.map(p => mayus(corto(p.v))))]; return `<div role="option" id="sg${i}" data-k="${esc(k)}" aria-selected="false">${marca(a[0].c, q)}<small>${a.length === 1 ? esc(mayus(a[0].z || 'Sin distrito')) : a.length + ' lugares'} · ${esc(w.slice(0, 2).join(', '))}${w.length > 2 ? ' y otros' : ''}${f ? ` · ${f === a.length ? 'sin ubicación' : f + ' sin ubicación'}` : ''}</small></div>`; }).join('') + (l.length > 60 ? `<p>Hay ${l.length - 60} más. Sigue escribiendo.</p>` : !l.length ? `<p>Ningún cliente tiene ese nombre${FV.s.size || FZ.s.size || $('e').value ? ' con los filtros elegidos' : ''}.</p>` : '');
+    sg.innerHTML = l.slice(0, 60).map((k, i) => { const a = C[k], f = a.filter(p => p.e === 'falta').length, w = [...new Set(a.map(p => mayus(corto(p.v))))]; return `<div role="option" id="sg${i}" data-k="${esc(k)}" aria-selected="false">${marca(a[0].c, q)}<small>${a.length === 1 ? esc(mayus(a[0].z || 'Sin distrito')) : a.length + ' lugares'} · ${esc(w.slice(0, 2).join(', '))}${w.length > 2 ? ' y otros' : ''}${f ? ` · ${f === a.length ? 'sin ubicación' : f + ' sin ubicación'}` : ''}</small></div>`; }).join('') + (l.length > 60 ? `<p>Hay ${l.length - 60} más. Sigue escribiendo.</p>` : !l.length ? `<p>Ningún cliente tiene ese nombre${FV.s.size || FZ.s.size || lin || $('e').value ? ' con los filtros elegidos' : ''}.</p>` : '');
     sg.hidden = false; sg.scrollTop = 0; $('q').setAttribute('aria-expanded', true); $('q').removeAttribute('aria-activedescendant');
   };
   const elige = o => { const p = P.find(p => p.k === o.dataset.k); cli = p.k; $('q').value = p.c; cierra(); pinta(true); };
@@ -146,12 +153,12 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   // Cuadro: distritos por vendedor, con los mismos filtros del mapa. Se calcula con lo que hay en la base al abrir.
   const tabla = () => {
     const e = $('e').value, bq = busq(), M = {}, tv = {}, tz = {};
-    const S = P.filter(p => FV.ok(p.v) && FZ.ok(p.z) && pasa(p, e) && bq(p));
+    const S = P.filter(p => enL(p) && FV.ok(p.v) && FZ.ok(p.z) && pasa(p, e) && bq(p));
     const w = $('w').value, val = p => w === 's' ? p.s : w === 'c' ? +(p.r === 'c') : 1, U = S.filter(p => w !== 'c' || p.r === 'c'), num = x => Math.round(x).toLocaleString('en-US'); let tt = 0, mxm = 0;
     U.forEach(p => { const d = p.z || 'SIN DISTRITO', x = val(p); (M[d] = M[d] || {})[p.v] = (M[d][p.v] || 0) + x; tv[p.v] = (tv[p.v] || 0) + x; tz[d] = (tz[d] || 0) + x; tt += x; });
     Object.values(M).forEach(o => Object.values(o).forEach(x => { mxm = Math.max(mxm, x); })); const lle = w === 'n' ? 25 : w === 's' ? mxm / 4 : 10;
     const cs = Object.keys(tv).sort((a, b) => tv[b] - tv[a] || a.localeCompare(b)), fs = Object.keys(tz).sort((a, b) => tz[b] - tz[a] || a.localeCompare(b)), con = S.filter(p => p.e !== 'falta').length;
-    $('n').textContent = w === 's' ? `${sol(tt)} de venta neta, sin IGV, en 12 meses. Toca un número para ver los clientes.` : w === 'c' ? `${tt} de ${S.length} lugares de entrega no compran hace más de 60 días. Toca un número para ver los clientes.` : `${S.length} lugares de entrega · ${con} con ubicación · ${S.length - con} sin ubicación. Toca un número para ver los clientes.`;
+    $('n').textContent = w === 's' ? `${sol(tt)} de venta neta${lin ? ' ' + LIN[lin] : ''}, sin IGV, en 12 meses. Toca un número para ver los clientes.` : w === 'c' ? `${tt} de ${S.length} lugares de entrega no compran hace más de 60 días. Toca un número para ver los clientes.` : `${S.length} lugares de entrega · ${con} con ubicación · ${S.length - con} sin ubicación. Toca un número para ver los clientes.`;
     $('cu').innerHTML = !U.length ? '<p class="sub" style="padding:14px">No hay clientes con esos filtros.</p>' : `<table><thead><tr><th scope="col">Distrito</th>${cs.map(c => `<th scope="col">${esc(mayus(corto(c)))}</th>`).join('')}<th scope="col">Total</th></tr></thead><tbody>${fs.map(f => `<tr><th scope="row">${esc(mayus(f))}</th>${cs.map(c => { const x = M[f][c]; return x != null ? `<td style="background:rgba(31,99,196,${(.08 + .42 * Math.min(1, Math.max(0, x) / lle)).toFixed(2)})"><button type="button" data-f="${esc(f)}" data-c="${esc(c)}">${num(x)}</button></td>` : '<td></td>'; }).join('')}<td class="t">${num(tz[f])}</td></tr>`).join('')}</tbody><tfoot><tr><th scope="row">Total</th>${cs.map(c => `<td>${num(tv[c])}</td>`).join('')}<td>${num(tt)}</td></tr></tfoot></table>`;
     $('cu').onclick = ev => { const b = ev.target.closest('[data-f]'); if (b) detalle(U.filter(p => (p.z || 'SIN DISTRITO') === b.dataset.f && p.v === b.dataset.c), b.dataset.f, b.dataset.c); };
   };
@@ -179,7 +186,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     const color = a => k === 'v' ? cv[a[0].v] : k === 'u' ? REC[a[0].r][1] : fu ? LEJ[a.some(x => lej(x) === 'l') ? 'l' : 'c'][1] : EST[est(a[0])][1];
     // Con distritos elegidos entran también los inscritos en otro cuyo punto cae ahí.
     const zk = new Set([...FZ.s].map(resaltar.clave)), cae = p => !!p.f && zk.has(p.f.k);
-    const base = P.filter(p => FV.ok(p.v) && (FZ.ok(p.z) || cae(p)) && bq(p));
+    const base = P.filter(p => enL(p) && FV.ok(p.v) && (FZ.ok(p.z) || cae(p)) && bq(p));
     const ver = base.filter(p => p.e !== 'falta' && pasa(p, e)), sin = base.filter(p => p.e === 'falta').length;
     // Clientes a menos de 30 m (mercados, galerías): un solo círculo con cuántos son y la lista.
     const gr = []; ver.forEach(p => { const y = +p.lat, x = +p.lng, q = gr.find(a => Math.hypot((a[0].lat - y) * 111320, (a[0].lng - x) * 108850) < 30); if (q) q.push(p); else gr.push([p]); });
@@ -206,10 +213,11 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     if (encuadra && enc.length) encaja(enc.map(p => [+p.lat, +p.lng]));
   };
   $('e').onchange = () => pinta(true); $('k').onchange = $('w').onchange = () => pinta(false);
-  const na = P.filter(p => p.x).length, oa = $('e').querySelector('[value=aprox]'); if (na) { oa.textContent = `Solo aproximados (${na})`; oa.hidden = oa.disabled = false; }
+  const cuentaE = () => [['aprox', 'x', 'Solo aproximados'], ['fuera', 'f', 'Fuera de su distrito']].forEach(([i, c, t]) => { const o = $('e').querySelector(`[value=${i}]`), n = P.filter(p => enL(p) && p[c]).length; o.textContent = `${t} (${n})`; o.hidden = o.disabled = !P.some(p => p[c]); });
+  cuentaE(); $('l').onclick = ev => { const b = ev.target.closest('button'); if (!b || b.value === lin) return; lin = b.value; $('l').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); calcula(); FV.cuenta(); FZ.cuenta(); cuentaE(); pinta(true); };
   pinta(true);
   // Un punto aproximado no sirve para saber si el distrito está mal inscrito.
-  resaltar.revisar(P.filter(p => !p.x)).then(() => { const o = $('e').querySelector('[value=fuera]'), n = P.filter(p => p.f).length; o.textContent = `Fuera de su distrito (${n})`; o.hidden = o.disabled = !n; if (!cuadro && FZ.s.size) pinta(false); }).catch(e => console.warn('Distritos:', e));
+  resaltar.revisar(P.filter(p => !p.x)).then(() => { cuentaE(); if (!cuadro && FZ.s.size) pinta(false); }).catch(e => console.warn('Distritos:', e));
 })();
 </script>
 </body>
