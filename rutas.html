@@ -14,6 +14,8 @@
 <script src="maplibre-gl.js"></script>
 <script src="leaflet-maplibre-gl.js"></script>
 <script src="fondo.js?v=4"></script>
+<script src="negocios.js?v=1"></script>
+<script src="distritos.js?v=5"></script>
 <script src="pantalla.js?v=3"></script>
 <script src="rutas.js?v=2"></script>
 <style>
@@ -175,7 +177,7 @@ let mpAnt;
 function mapa() {
   if (mpAnt) mpAnt.remove(); // cada fondo ocupa memoria gráfica: se libera antes de volver a dibujar
   const mp = mpAnt = L.map('mp').setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false);
-  fondoMapa(mp); pantallaCompleta(mp);
+  negociosMapa(mp, '#5b6673', true); fondoMapa(mp); pantallaCompleta(mp); distritosMapa(mp, n => n.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase()));
   const todo = [R.ALMACEN]; L.marker(R.ALMACEN, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: '<span style="background:#000">A</span>' }), zIndexOffset: 900 }).bindPopup('Almacén').addTo(mp);
   P.rutas.forEach((r, k) => { if (!r.length) return; const c = COL[k % COL.length];
     L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 4, opacity: .85 }).addTo(mp);

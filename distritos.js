@@ -5,7 +5,7 @@ function distritosMapa(mp, nombre) {
   'use strict';
   const nz = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/^CERCADO DE LIMA$/, 'LIMA').trim();
   const datos = fetch('distritos.json?v=2').then(r => r.json()).then(j => { j.features.forEach(f => { f.properties.k = nz(f.properties.n); f.properties.t = nombre(f.properties.n); }); return j; });
-  let gl = null, capa = null, van = true, sel = '';
+  let gl = null, capa = null, van = window.verDistritos !== false, sel = '';
   const uno = (si, no, base) => sel ? ['case', ['==', ['get', 'k'], sel], si, no] : base;
   const aplicar = () => {
     if (gl) {
@@ -38,7 +38,7 @@ function distritosMapa(mp, nombre) {
     const b = L.DomUtil.create('button', ''); b.type = 'button';
     b.style.cssText = 'font:600 14px system-ui,sans-serif;min-height:40px;padding:8px 12px;border:1px solid #c5ccd5;border-radius:10px;background:#fff;color:#1c2430;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.25)';
     const p = () => { b.textContent = van ? 'Ocultar distritos' : 'Ver distritos'; }; p();
-    L.DomEvent.disableClickPropagation(b); b.onclick = () => { van = !van; p(); aplicar(); }; return b;
+    L.DomEvent.disableClickPropagation(b); b.onclick = () => { window.verDistritos = van = !van; p(); aplicar(); }; return b;
   } });
   mp.addControl(new K());
   const resaltar = z => { sel = nz(z); aplicar(); };
