@@ -76,7 +76,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   // Días sin comprar, contados hasta la última venta cargada.
   const hoy = r.act && r.act.ventas ? Date.parse(r.act.ventas.replace(/\//g, '-')) : Date.now(), hayS = P.some(p => p.s);
   P.forEach(p => { const f = Date.parse(String(p.u).replace(/\//g, '-')); p.dd = f ? Math.max(0, Math.floor((hoy - f) / 864e5)) : 999; p.r = p.dd <= 30 ? 'a' : p.dd <= 60 ? 'b' : 'c'; });
-  const vta = p => p.u ? `Última compra: ${p.u.slice(8, 10)}/${p.u.slice(5, 7)}/${p.u.slice(0, 4)} (hace ${p.dd} día${p.dd === 1 ? '' : 's'})${hayS ? ` · <b>${sol(p.s)}</b> en 12 meses` : ''}` : '';
+  const vta = p => p.u ? `Última compra: ${p.u.slice(8, 10)}/${p.u.slice(5, 7)}/${p.u.slice(0, 4)} (hace ${p.dd} día${p.dd === 1 ? '' : 's'})${p.m != null ? `: <b>${sol(p.m)}</b>` : ''}${hayS ? `<br>Compra total de 12 meses: <b>${sol(p.s)}</b>` : ''}` : '';
   const op = (a, t) => `<option value="">${t}</option>` + a.map(x => `<option value="${esc(x)}">${esc(mayus(x))}</option>`).join('');
   m.classList.toggle('dentro', window.parent !== window);
   m.innerHTML = `<div class="cab"><h1>Clientes</h1><div class="tabs"><button type="button" id="tm" aria-pressed="true">Mapa</button><button type="button" id="tc" aria-pressed="false">Cuadro</button></div>
