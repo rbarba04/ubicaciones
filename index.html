@@ -146,7 +146,7 @@ function pinMapa(u, gps, ref) {
   const b = m.querySelector('#sat');
   b.onclick = () => { const s = mp.hasLayer(sat); s ? mp.removeLayer(sat) : sat.addTo(mp); b.textContent = s ? 'Ver satélite' : 'Ver calles'; };
   m.querySelector('#cen').onclick = () => mp.setView(ini, 18, { animate: false });
-  return () => ({ pos, movido: d > 0 });
+  return () => ({ pos, movido: d > 0, d });
 }
 
 /* ---------- Cola: lo guardado sin señal se envía después ---------- */
@@ -246,7 +246,8 @@ function revisar(p, u, metodo) {
   <button class="btn pri" id="ok">Guardar ubicación</button><button class="btn" id="no">${metodo === 'GPS' ? 'Tomar el GPS de nuevo' : 'Volver sin guardar'}</button>`;
   m.querySelector('.volver').onclick = m.querySelector('#no').onclick = () => ficha(p);
   const punto = pinMapa(u, metodo === 'GPS', p.estado !== 'falta' && !p.ap && metodo !== 'AJUSTADO' ? p : null);
-  m.querySelector('#ok').onclick = () => { const r = punto(); guardar(p, { lat: r.pos.lat, lng: r.pos.lng, prec: u.prec }, r.movido ? 'AJUSTADO' : metodo); };
+  // Se guarda de dónde partió el pin: con GPS cuenta como "en el local", salvo que lo lleven a más de 150 m.
+  m.querySelector('#ok').onclick = () => { const r = punto(); guardar(p, { lat: r.pos.lat, lng: r.pos.lng, prec: u.prec }, !r.movido || metodo === 'AJUSTADO' ? metodo : metodo === 'GPS' && r.d > 150 ? 'AJUSTADO LEJOS' : metodo + ' AJUSTADO'); };
 }
 
 function guardar(p, u, metodo) {
