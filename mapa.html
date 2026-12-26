@@ -20,6 +20,7 @@
 <script src="negocios.js?v=1"></script>
 <script src="distritos.js?v=6"></script>
 <script src="pantalla.js?v=3"></script>
+<script src="excel.js?v=1"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
 .fil{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
@@ -174,21 +175,21 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     $('cu').onclick = ev => { const b = ev.target.closest('[data-f]'); if (b) detalle(U.filter(p => (p.z || 'SIN DISTRITO') === b.dataset.f && p.v === b.dataset.c), b.dataset.f, b.dataset.c); };
   };
   // Excel de lo que se está viendo: los clientes con los filtros puestos y, en Cuadro y Avance, también la tabla.
-  let bajar = [], libreria = null;
+  let bajar = [];
   const xl = L => { bajar = L; $('xl').disabled = !L.length; };
-  const excel = async (L, tb, nom, bt) => {
-    const tx = 'Descargar Excel'; bt.disabled = true; bt.textContent = 'Preparando…';
+  const excel = (L, tb, nom, bt) => {
+    const tx = 'Descargar Excel'; bt.disabled = true;
     try {
-      // La librería pesa casi 1 MB: baja solo la primera vez que se usa.
-      await (libreria = libreria || new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = () => { libreria = null; s.remove(); mal(); }; document.head.append(s); }));
-      const U = XLSX.utils, w = U.book_new(), dia = f => { const t = Date.parse(String(f || '').replace(/\//g, '-')); return t ? { t: 'n', v: Math.round(t / 864e5) + 25569, z: 'dd/mm/yyyy' } : null; }, din = n => n == null ? null : { t: 'n', v: Math.round(n * 100) / 100, z: '#,##0.00' };
-      const hoja = (A, an, n) => { const h = U.aoa_to_sheet(A); h['!cols'] = an.map(wch => ({ wch })); h['!autofilter'] = { ref: U.encode_range({ s: { r: 0, c: 0 }, e: { r: A.length - 1, c: A[0].length - 1 } }) }; U.book_append_sheet(w, h, n); };
+      const hojas = [], dia = f => { const t = Date.parse(String(f || '').replace(/\//g, '-')); return t ? { v: Math.round(t / 864e5) + 25569, s: 2 } : null; }, din = n => n == null ? null : { v: Math.round(n * 100) / 100, s: 3 };
+      const hoja = (A, an, n) => hojas.push({ n, an, A });
       if (tb) { const A = [...tb.rows].map(r => [...r.cells].map(c => { const x = c.textContent.trim(); return /^-?[\d,]+$/.test(x) ? +x.replace(/,/g, '') : x; })); hoja(A, A[0].map((x, i) => i ? 13 : 28), avan ? 'Avance' : 'Cuadro'); }
       const T = { listo: 'Validado', confirmar: 'Por confirmar', falta: 'Sin ubicación' }, de = lin ? ' ' + LIN[lin] : '';
       hoja([['Vendedor', 'Cliente', 'Código', 'Dirección', 'Distrito', 'Teléfono', 'Línea', 'Última compra' + de, 'Días sin comprar' + de, 'Importe última compra' + de, 'Venta 12 meses' + de, 'Punto de entrega', 'Cómo se validó', 'Fecha de validación', 'Mapa']].concat(
-        L.slice().sort((a, b) => a.v.localeCompare(b.v) || b.s - a.s).map(p => [mayus(p.v), p.c, String(p.cd || '').replace(/A&B/g, 'ATC'), p.d, mayus(p.z || ''), p.tl || '', p.ls.map(x => LIN[x] || x).join(' y '), dia(p.u), p.u ? p.dd : null, din(p.m), din(p.s), p.x ? 'Aproximado' : T[p.e], p.h ? COM[p.h][0] : '', dia(p.fv), p.e === 'falta' ? '' : { t: 's', v: 'Ver en Google Maps', l: { Target: `https://www.google.com/maps/search/?api=1&query=${+p.lat},${+p.lng}` } }])),
+        L.slice().sort((a, b) => a.v.localeCompare(b.v) || b.s - a.s).map(p => [mayus(p.v), p.c, String(p.cd || '').replace(/A&B/g, 'ATC'), p.d, mayus(p.z || ''), p.tl || '', p.ls.map(x => LIN[x] || x).join(' y '), dia(p.u), p.u ? p.dd : null, din(p.m), din(p.s), p.x ? 'Aproximado' : T[p.e], p.h ? COM[p.h][0] : '', dia(p.fv), p.e === 'falta' ? '' : { v: 'Ver en Google Maps', url: `https://www.google.com/maps/search/?api=1&query=${+p.lat},${+p.lng}` }])),
       [26, 42, 20, 62, 22, 12, 18, 14, 12, 16, 16, 16, 24, 14, 20], 'Clientes');
-      XLSX.writeFile(w, nom.replace(/[\\/:*?"<>|+]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110) + '.xlsx', { bookSST: true, compression: true }); bt.textContent = 'Descargado ✓'; setTimeout(() => { bt.textContent = tx; }, 4000); // textos compartidos y comprimido: lo abren también los visores del celular
+      const a = document.createElement('a'), u = URL.createObjectURL(libroExcel(hojas)); a.href = u;
+      a.download = nom.replace(/[\\/:*?"<>|+]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110) + '.xlsx'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      bt.textContent = 'Descargado ✓'; setTimeout(() => { bt.textContent = tx; }, 4000);
     } catch (e) { console.error(e); bt.textContent = 'No se pudo. Reintentar'; }
     bt.disabled = false;
   };
