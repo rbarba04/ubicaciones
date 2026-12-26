@@ -177,7 +177,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   let bajar = [], libreria = null;
   const xl = L => { bajar = L; $('xl').disabled = !L.length; };
   const excel = async (L, tb, nom, bt) => {
-    const tx = bt.textContent; bt.disabled = true; bt.textContent = 'Preparando…';
+    const tx = 'Descargar Excel'; bt.disabled = true; bt.textContent = 'Preparando…';
     try {
       // La librería pesa casi 1 MB: baja solo la primera vez que se usa.
       await (libreria = libreria || new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = () => { libreria = null; s.remove(); mal(); }; document.head.append(s); }));
@@ -188,7 +188,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
       hoja([['Vendedor', 'Cliente', 'Código', 'Dirección', 'Distrito', 'Teléfono', 'Línea', 'Última compra' + de, 'Días sin comprar' + de, 'Importe última compra' + de, 'Venta 12 meses' + de, 'Punto de entrega', 'Cómo se validó', 'Fecha de validación', 'Mapa']].concat(
         L.slice().sort((a, b) => a.v.localeCompare(b.v) || b.s - a.s).map(p => [mayus(p.v), p.c, String(p.cd || '').replace(/A&B/g, 'ATC'), p.d, mayus(p.z || ''), p.tl || '', p.ls.map(x => LIN[x] || x).join(' y '), dia(p.u), p.u ? p.dd : null, din(p.m), din(p.s), p.x ? 'Aproximado' : T[p.e], p.h ? COM[p.h][0] : '', dia(p.fv), p.e === 'falta' ? '' : { t: 's', v: 'Ver en Google Maps', l: { Target: `https://www.google.com/maps/search/?api=1&query=${+p.lat},${+p.lng}` } }])),
       [26, 42, 20, 62, 22, 12, 18, 14, 12, 16, 16, 16, 24, 14, 20], 'Clientes');
-      XLSX.writeFile(w, nom.replace(/[\\/:*?"<>|+]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110) + '.xlsx'); bt.textContent = tx;
+      XLSX.writeFile(w, nom.replace(/[\\/:*?"<>|+]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110) + '.xlsx', { bookSST: true, compression: true }); bt.textContent = 'Descargado ✓'; setTimeout(() => { bt.textContent = tx; }, 4000); // textos compartidos y comprimido: lo abren también los visores del celular
     } catch (e) { console.error(e); bt.textContent = 'No se pudo. Reintentar'; }
     bt.disabled = false;
   };
