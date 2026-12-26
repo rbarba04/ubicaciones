@@ -43,6 +43,7 @@ main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10p
 dialog{border:0;border-radius:14px;padding:16px;width:min(640px,94vw);max-height:84vh;color:#1c2430;background:#fff}dialog::backdrop{background:rgba(0,0,0,.45)}dialog li{margin:0 0 10px}dialog ul{padding-left:18px;margin:12px 0}[hidden]{display:none!important}
 /* Línea de venta: mismos botones que el dashboard. */
 .seg{display:flex;border:1px solid #c5ccd5;border-radius:18px;overflow:hidden;margin:8px 0 0}.seg button{flex:1;font:600 14px system-ui,sans-serif;min-height:38px;padding:7px 13px;border:0;background:#fff;color:#1c2430;cursor:pointer;white-space:nowrap}.seg button+button{border-left:1px solid #c5ccd5}.seg button[aria-pressed=true]{background:#1f63c4;color:#fff}.seg button:focus-visible{outline-offset:-3px}@media(min-width:900px){.seg{margin:0;flex:none}}
+.xl{font:600 13px system-ui,sans-serif;color:#14552f;background:#fff;border:1px solid #1f7d4b;border-radius:9px;padding:4px 10px;min-height:30px;margin-left:6px;cursor:pointer;white-space:nowrap}.xl:disabled{opacity:.5;cursor:default}
 /* Listas desplegables: vendedor y distrito (varios a la vez) y clientes mientras se escribe. */
 .mul{position:relative;min-width:0}.mul>button{width:100%;min-height:40px;text-align:left;font:15px system-ui,sans-serif;padding:9px 26px 9px 10px;border:1px solid #c5ccd5;border-radius:12px;background:#fff;color:#1c2430;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mul>button::after{content:'▾';position:absolute;right:10px;color:#5b6673}.mul>button.on{border-color:#1f3a5f;background:#e8eff8;font-weight:600}
 .pan{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:min(380px,92vw);max-height:min(62vh,460px);overflow:auto;background:#fff;color:#1c2430;border:1px solid #c5ccd5;border-radius:12px;box-shadow:0 8px 24px rgba(20,30,45,.25);padding:6px;font-size:14px}.pan.der{left:auto;right:0}
@@ -101,7 +102,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   <select id="e" aria-label="Estado"><option value="">Confirmadas y por confirmar</option><option value="listo">Solo confirmadas</option><option value="confirmar">Solo por confirmar</option><option value="aprox" hidden disabled>Solo aproximados</option>${Object.keys(COM).map(x => `<option value="h${x}" hidden disabled>${COM[x][0]}</option>`).join('')}<option value="prev" hidden disabled>Por confirmar, sin aproximados</option><option value="fuera" hidden disabled>Fuera de su distrito</option><option value="falta" hidden disabled>Solo sin ubicación</option></select>
   <select id="c" aria-label="Clientes que dejaron de comprar"><option value="">Compras: todos</option><option value="30">+30 días sin comprar</option><option value="60">+60 días sin comprar</option><option value="90">+90 días sin comprar</option><option value="a">Compró en los últimos 30 días</option><option value="b" hidden>31 a 60 días sin comprar</option><option value="c" hidden>61 a 90 días sin comprar</option></select>
   <select id="k" aria-label="Color"><option value="v">Color por vendedor</option><option value="u">Ventas: última compra y tamaño</option><option value="e">Color por estado</option></select><select id="w" aria-label="Qué muestra el cuadro" hidden><option value="n">Número de clientes</option><option value="s">Venta de 12 meses (S/)</option><option value="c">Sin comprar hace más de 60 días</option></select>
-  <div class="mul" id="bq"><input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente" role="combobox" aria-expanded="false" aria-controls="sg" aria-autocomplete="list" autocomplete="off"><div class="pan der" id="sg" role="listbox" aria-label="Clientes" hidden></div></div></div></div><div class="inf"><p class="sub" id="n"></p><p class="sub" id="ac"></p></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><dialog id="dg"></dialog>`;
+  <div class="mul" id="bq"><input type="search" id="q" placeholder="Buscar cliente" aria-label="Buscar cliente" role="combobox" aria-expanded="false" aria-controls="sg" aria-autocomplete="list" autocomplete="off"><div class="pan der" id="sg" role="listbox" aria-label="Clientes" hidden></div></div></div></div><div class="inf"><p class="sub"><span id="n"></span> <button type="button" class="xl" id="xl">Descargar Excel</button></p><p class="sub" id="ac"></p></div><div id="mp"></div><div class="ley" id="y"></div><div id="cu" hidden></div><dialog id="dg"></dialog>`;
   const $ = i => m.querySelector('#' + i);
   // Filtro con casillas: ninguna marcada equivale a todas.
   const cierra = x => m.querySelectorAll('.pan').forEach(p => { if (p !== x && !p.hidden) { p.hidden = true; const b = p.parentNode.querySelector('[aria-expanded]'); if (b) b.setAttribute('aria-expanded', false); } });
@@ -164,6 +165,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     const e = $('e').value, bq = busq(), M = {}, tv = {}, tz = {};
     const S = P.filter(p => enL(p) && FV.ok(p.v) && FZ.ok(p.z) && pasa(p, e) && comp(p) && bq(p));
     const w = $('w').value, val = p => w === 's' ? p.s : w === 'c' ? +(p.dd > 60) : 1, U = S.filter(p => w !== 'c' || p.dd > 60), num = x => Math.round(x).toLocaleString('en-US'); let tt = 0, mxm = 0;
+    xl(U);
     U.forEach(p => { const d = p.z || 'SIN DISTRITO', x = val(p); (M[d] = M[d] || {})[p.v] = (M[d][p.v] || 0) + x; tv[p.v] = (tv[p.v] || 0) + x; tz[d] = (tz[d] || 0) + x; tt += x; });
     Object.values(M).forEach(o => Object.values(o).forEach(x => { mxm = Math.max(mxm, x); })); const lle = w === 'n' ? 25 : w === 's' ? mxm / 4 : 10;
     const cs = Object.keys(tv).sort((a, b) => tv[b] - tv[a] || a.localeCompare(b)), fs = Object.keys(tz).sort((a, b) => tz[b] - tz[a] || a.localeCompare(b)), con = S.filter(p => p.e !== 'falta').length;
@@ -171,11 +173,34 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     $('cu').innerHTML = !U.length ? '<p class="sub" style="padding:14px">No hay clientes con esos filtros.</p>' : `<table><thead><tr><th scope="col">Distrito</th>${cs.map(c => `<th scope="col">${esc(mayus(corto(c)))}</th>`).join('')}<th scope="col">Total</th></tr></thead><tbody>${fs.map(f => `<tr><th scope="row">${esc(mayus(f))}</th>${cs.map(c => { const x = M[f][c]; return x != null ? `<td style="background:rgba(31,99,196,${(.08 + .42 * Math.min(1, Math.max(0, x) / lle)).toFixed(2)})"><button type="button" data-f="${esc(f)}" data-c="${esc(c)}">${num(x)}</button></td>` : '<td></td>'; }).join('')}<td class="t">${num(tz[f])}</td></tr>`).join('')}</tbody><tfoot><tr><th scope="row">Total</th>${cs.map(c => `<td>${num(tv[c])}</td>`).join('')}<td>${num(tt)}</td></tr></tfoot></table>`;
     $('cu').onclick = ev => { const b = ev.target.closest('[data-f]'); if (b) detalle(U.filter(p => (p.z || 'SIN DISTRITO') === b.dataset.f && p.v === b.dataset.c), b.dataset.f, b.dataset.c); };
   };
+  // Excel de lo que se está viendo: los clientes con los filtros puestos y, en Cuadro y Avance, también la tabla.
+  let bajar = [], libreria = null;
+  const xl = L => { bajar = L; $('xl').disabled = !L.length; };
+  const excel = async (L, tb, nom, bt) => {
+    const tx = bt.textContent; bt.disabled = true; bt.textContent = 'Preparando…';
+    try {
+      // La librería pesa casi 1 MB: baja solo la primera vez que se usa.
+      await (libreria = libreria || new Promise((ok, mal) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = () => { libreria = null; s.remove(); mal(); }; document.head.append(s); }));
+      const U = XLSX.utils, w = U.book_new(), dia = f => { const t = Date.parse(String(f || '').replace(/\//g, '-')); return t ? { t: 'n', v: Math.round(t / 864e5) + 25569, z: 'dd/mm/yyyy' } : null; }, din = n => n == null ? null : { t: 'n', v: Math.round(n * 100) / 100, z: '#,##0.00' };
+      const hoja = (A, an, n) => { const h = U.aoa_to_sheet(A); h['!cols'] = an.map(wch => ({ wch })); h['!autofilter'] = { ref: U.encode_range({ s: { r: 0, c: 0 }, e: { r: A.length - 1, c: A[0].length - 1 } }) }; U.book_append_sheet(w, h, n); };
+      if (tb) { const A = [...tb.rows].map(r => [...r.cells].map(c => { const x = c.textContent.trim(); return /^-?[\d,]+$/.test(x) ? +x.replace(/,/g, '') : x; })); hoja(A, A[0].map((x, i) => i ? 13 : 28), avan ? 'Avance' : 'Cuadro'); }
+      const T = { listo: 'Validado', confirmar: 'Por confirmar', falta: 'Sin ubicación' }, de = lin ? ' ' + LIN[lin] : '';
+      hoja([['Vendedor', 'Cliente', 'Código', 'Dirección', 'Distrito', 'Teléfono', 'Línea', 'Última compra' + de, 'Días sin comprar' + de, 'Importe última compra' + de, 'Venta 12 meses' + de, 'Punto de entrega', 'Cómo se validó', 'Fecha de validación', 'Mapa']].concat(
+        L.slice().sort((a, b) => a.v.localeCompare(b.v) || b.s - a.s).map(p => [mayus(p.v), p.c, String(p.cd || '').replace(/A&B/g, 'ATC'), p.d, mayus(p.z || ''), p.tl || '', p.ls.map(x => LIN[x] || x).join(' y '), dia(p.u), p.u ? p.dd : null, din(p.m), din(p.s), p.x ? 'Aproximado' : T[p.e], p.h ? COM[p.h][0] : '', dia(p.fv), p.e === 'falta' ? '' : { t: 's', v: 'Ver en Google Maps', l: { Target: `https://www.google.com/maps/search/?api=1&query=${+p.lat},${+p.lng}` } }])),
+      [26, 42, 20, 62, 22, 12, 18, 14, 12, 16, 16, 16, 24, 14, 20], 'Clientes');
+      XLSX.writeFile(w, nom.replace(/[\\/:*?"<>|+]/g, '').replace(/\s+/g, ' ').trim().slice(0, 110) + '.xlsx'); bt.textContent = tx;
+    } catch (e) { console.error(e); bt.textContent = 'No se pudo. Reintentar'; }
+    bt.disabled = false;
+  };
+  // El nombre del archivo dice qué filtros tenía.
+  const nombre = x => { const c = $('c'), uno = (F, t) => F.s.size === 1 ? mayus([...F.s][0]) : F.s.size ? F.s.size + ' ' + t : '', d = new Date(); return [x || (cuadro ? avan ? 'Avance' : 'Cuadro' : 'Clientes'), !x && uno(FV, 'vendedores'), !x && uno(FZ, 'distritos'), lin && LIN[lin], c.value && c.selectedOptions[0].dataset.t.replace('+', 'Más de '), [d.getDate(), d.getMonth() + 1, d.getFullYear()].map(n => String(n).padStart(2, '0')).join('-')].filter(Boolean).join(' - '); };
+  $('xl').onclick = () => excel(bajar, cuadro && $('cu').querySelector('table'), nombre(), $('xl'));
   // Avance: qué validó cada vendedor y cómo. Usa los filtros de línea, vendedor, distrito, compras y cliente; el de estado no aplica.
   const avance = () => {
     const bq = busq(), S = P.filter(p => enL(p) && FV.ok(p.v) && FZ.ok(p.z) && comp(p) && bq(p));
     const K = [['ok', 'Validados', 'Total de puntos validados', p => p.e === 'listo', 'listo'], ...Object.keys(COM).map(x => [x, ...COM[x], p => p.h === x, 'h' + x]), ['prev', 'Por confirmar', 'Punto de datos anteriores que el vendedor todavía no revisa', p => p.e === 'confirmar' && !p.x, 'prev'], ['ap', 'Aproximado', 'Calculado por la dirección: hay que moverlo a la puerta', p => p.x, 'aprox'], ['fa', 'Sin ubicación', 'No sale en el mapa', p => p.e === 'falta', 'falta']];
     const fila = L => { const o = { n: L.length, u: L.reduce((a, p) => p.fv > a ? p.fv : a, '') }; K.forEach(k => { o[k[0]] = L.filter(k[3]).length; }); o.pc = L.length ? o.ok / L.length * 100 : 0; return o; };
+    xl(S);
     const pct = x => x > 0 && x < 1 ? '<1%' : Math.floor(x) + '%', bar = o => `<div class="pro"><i style="width:${o.pc}%"></i></div>${pct(o.pc)}`;
     const fs = [...new Set(S.map(p => p.v))].map(v => ({ v, ...fila(S.filter(p => p.v === v)) })).sort((a, b) => b.pc - a.pc || b.ok - a.ok || a.v.localeCompare(b.v)), t = fila(S);
     $('n').textContent = `${t.ok} de ${t.n} lugares de entrega validados (${pct(t.pc)}). Toca un número para ver los clientes.`;
@@ -184,8 +209,8 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   };
   const detalle = (L0, f, c, es) => {
     const g0 = $('dg'), T = { listo: 'Confirmada', confirmar: 'Por confirmar', falta: 'Sin ubicación' }, hay = L0.some(p => p.e !== 'falta');
-    g0.innerHTML = `<h2 style="margin:0">${esc(mayus(f))} · ${esc(mayus(corto(c)))}</h2><p class="sub">${L0.length} lugares de entrega</p><ul>${L0.slice().sort((a, b) => $('w').value === 'n' ? a.c.localeCompare(b.c) : b.s - a.s).map(p => `<li><b>${esc(p.c)}</b><br>${esc(p.d)}<br><span class="sub">${p.x ? 'Aproximado, por confirmar' : T[p.e] + com(p)}${p.u ? '<br>' + vta(p) : ''}</span>${avisa(p)}</li>`).join('')}</ul><div class="dos">${hay ? '<button class="btn" type="button" id="im">Ver en el mapa</button>' : ''}<button class="btn pri" type="button" id="ce">Cerrar</button></div>`;
-    $('ce').onclick = () => g0.close();
+    g0.innerHTML = `<h2 style="margin:0">${esc(mayus(f))} · ${esc(mayus(corto(c)))}</h2><p class="sub">${L0.length} lugares de entrega</p><ul>${L0.slice().sort((a, b) => $('w').value === 'n' ? a.c.localeCompare(b.c) : b.s - a.s).map(p => `<li><b>${esc(p.c)}</b><br>${esc(p.d)}<br><span class="sub">${p.x ? 'Aproximado, por confirmar' : T[p.e] + com(p)}${p.u ? '<br>' + vta(p) : ''}</span>${avisa(p)}</li>`).join('')}</ul><div class="dos"><button class="btn" type="button" id="dx">Descargar Excel</button>${hay ? '<button class="btn" type="button" id="im">Ver en el mapa</button>' : ''}<button class="btn pri" type="button" id="ce">Cerrar</button></div>`;
+    $('ce').onclick = () => g0.close(); $('dx').onclick = () => excel(L0, null, nombre(`${mayus(f)} - ${mayus(corto(c))}`), $('dx'));
     if (hay) $('im').onclick = () => { g0.close(); FV.poner([c]); if (es) $('e').value = es; else { FZ.poner([f]); if ($('e').value === 'falta') $('e').value = ''; if ($('w').value === 'c' && !$('c').value) $('c').value = '60'; } ver(false); };
     g0.showModal(); g0.scrollTop = 0;
   };
@@ -208,6 +233,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     const zk = new Set([...FZ.s].map(resaltar.clave)), cae = p => !!p.f && zk.has(p.f.k);
     const base = P.filter(p => enL(p) && FV.ok(p.v) && (FZ.ok(p.z) || cae(p)) && comp(p) && bq(p));
     const ver = base.filter(p => p.e !== 'falta' && pasa(p, e)), sin = base.filter(p => p.e === 'falta').length;
+    xl(base.filter(p => e ? p.e !== 'falta' && pasa(p, e) : true)); // sin filtro de estado incluye los que aún no tienen ubicación
     // Clientes a menos de 30 m (mercados, galerías): un solo círculo con cuántos son y la lista.
     const gr = []; ver.forEach(p => { const y = +p.lat, x = +p.lng, q = gr.find(a => Math.hypot((a[0].lat - y) * 111320, (a[0].lng - x) * 108850) < 30); if (q) q.push(p); else gr.push([p]); });
     let mez = false;
