@@ -1,0 +1,373 @@
+/* Rutas de Despacho: tablero del almacén. Datos en la planilla privada (src/Rutas.gs); aquí no hay clientes. */
+'use strict';
+const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG07qnBIFIuvES3VGcXPW4nyHuDOaitNLOAlwoyinUoyqwvTzSHHAfAakCRWzup/exec';
+const R = Rutas, V = new URLSearchParams(location.hash.slice(1)).get('v') || '', $ = i => document.getElementById(i), m = $('m');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const COL = ['#1f63c4', '#c65f00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#007a8f', '#c2307f', '#6b5a00', '#5b6673', '#1c2430'];
+const COPIA = 'rd-pedidos';
+async function api(o) {
+  const ct = new AbortController(), t = setTimeout(() => ct.abort(), 90000);
+  try { const r = await fetch(API, { method: 'POST', body: JSON.stringify({ ...o, v: V }), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
+  catch (e) { return { ok: false, red: true, error: 'No hubo respuesta. Revisa tu internet y vuelve a intentar.' }; }
+  finally { clearTimeout(t); }
+}
+const mk = f => { const [a, b, c] = f.split('-').map(Number); return new Date(a, b - 1, c); };
+const larga = f => mk(f).toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' }), ddmm = f => f.split('-').reverse().join('/');
+const mesTxt = k => { const t = mk(k + '-01').toLocaleDateString('es-PE', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
+const horaYa = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/Lima' }).slice(0, 5), hoyL = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Lima' });
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '–', soles = n => 'S/ ' + n.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nn = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+const aviso = (t, k) => { $('msj').innerHTML = t ? `<div class="aviso ${k || ''}">${esc(t)}</div>` : ''; if (t && k === 'mal') scrollTo({ top: 0, behavior: 'smooth' }); };
+const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+const filasDe = w => XLSX.utils.sheet_to_json(w, { header: 1, raw: false, defval: '' });
+
+let I = null, vista = 'dia', F = '', D = null, prev = [], cams = [], pen = [], paso = 1, tipo = 'avance', guardando = false, sucio = false, espera = 0, carga = 0, mapaL = null, solo = false, abierto = null, turnoG = Promise.resolve();
+const geo = new Map(); let zonas = {};
+
+const SEC = [['dia', 'Despacho del día'], ['hist', 'Histórico'], ['ind', 'Indicadores'], ['hor', 'Horarios de clientes'], ['guia', 'Paso a paso']];
+function nav() {
+  $('nav').innerHTML = SEC.map(([k, t]) => `<button data-s="${k}" ${k === vista ? 'aria-current="page"' : ''}>${t}</button>`).join('');
+  $('nav').querySelectorAll('button').forEach(b => b.onclick = () => ir(b.dataset.s));
+}
+async function ir(v) { await terminar(); vista = v; aviso(''); nav(); $('acc').innerHTML = ''; quitarMapa(); ({ dia: verDia, hist: verHist, ind: verInd, hor: verHor, guia: verGuia })[v](); scrollTo(0, 0); }
+function quitarMapa() { if (mapaL) { mapaL.remove(); mapaL = null; } }
+const titulo = t => { $('tit').textContent = t; };
+
+// ================= Día =================
+const edita = () => I.edita && (!D || D.e !== 'cerrado'), enCam = () => cams.flatMap(c => c.d), todosP = () => [...enCam(), ...pen];
+const diaAct = () => ({ cam: cams.filter(c => c.d.length), pen });
+const marcados = () => enCam().some(d => d.s !== 'U');
+
+function tomar(dia) { // el día que devuelve el servidor manda
+  D = dia; const ant = new Map(cams.map(c => [c.ch, c]));
+  if (!dia) return;
+  const act = dia.cam.map(c => { const y = ant.get(c.ch) || {}; ant.delete(c.ch); return { va: true, tope: y.tope || '', ch: c.ch, cel: c.cel, pl: c.pl, aux: c.aux, d: c.d }; });
+  cams = [...act, ...[...ant.values()].map(c => ({ ...c, d: [] }))]; pen = dia.pen;
+  indice(dia);
+}
+function indice(dia) {
+  const i = I.dias.find(x => x.f === dia.f), r = resumen(dia); if (i) Object.assign(i, { e: dia.e, act: dia.act, r }); else { I.dias.push({ f: dia.f, e: dia.e, act: dia.act, r }); I.dias.sort((a, b) => a.f < b.f ? -1 : 1); }
+}
+function resumen(d) { const L = d.cam.flatMap(c => c.d), t = Dia.cuenta(L), mot = {}; L.forEach(x => { if (/[GR]/.test(x.s)) { const k = x.s + '|' + (x.m || 'Sin motivo'); mot[k] = (mot[k] || 0) + 1; } }); const q = t => ({ ent: t.E, rep: t.G + t.P, rec: t.R, rut: t.U + t.M, anu: t.X }); return { doc: L.length, ...q(t), pen: d.pen.length, mot, cam: d.cam.map(c => ({ ch: c.ch, pl: c.pl, doc: c.d.length, ...q(Dia.cuenta(c.d)) })) }; }
+
+async function abrirDia(f, p) {
+  await terminar(); F = f; const yo = ++carga; quitarMapa(); cabDia(); m.innerHTML = '<p class="sub">Cargando el día…</p>';
+  const [a, b] = await Promise.all([api({ a: 'rutaDia', fecha: f }), api({ a: 'rutaPrevios', fecha: f })]); if (yo !== carga || vista !== 'dia') return;
+  if (!a.ok || !b.ok) { aviso((a.ok ? b : a).error, 'mal'); m.innerHTML = '<button class="btn" id="re">Reintentar</button>'; $('re').onclick = () => { aviso(''); abrirDia(f, p); }; return; }
+  prev = b.dias; cams = []; const ult = prev.length ? prev[prev.length - 1] : null, por = new Map();
+  prev.forEach(x => x.cam.forEach(c => { if (c.ch) por.set(c.ch, { va: false, tope: '', ch: c.ch, cel: c.cel, pl: c.pl, aux: c.aux, d: [] }); }));
+  I.choferes.forEach(c => { if (!por.has(c.chofer)) por.set(c.chofer, { va: false, tope: '', ch: c.chofer, cel: c.cel, pl: '', aux: '', d: [] }); });
+  if (ult) ult.cam.forEach(c => { if (por.has(c.ch)) por.get(c.ch).va = true; });
+  cams = [...por.values()].sort((x, y) => y.va - x.va); pen = Dia.arrastre(prev).filter(d => !d.viejo);
+  D = null; if (a.dia) { cams.forEach(c => { c.va = false; }); tomar(a.dia); }
+  else { try { const g = JSON.parse(sessionStorage.getItem(COPIA) || 'null'); if (g && g.f === f) pen = Dia.juntar(pen, g.pen); } catch (e) { /* sin copia */ } }
+  paso = p || (!D ? 1 : D.e === 'borrador' ? 3 : 5); if (!I.edita && paso < 5) paso = D ? 3 : 1;
+  tipo = D && D.e === 'cerrado' ? 'final' : 'avance'; pinta();
+}
+function cabDia() {
+  titulo(F ? larga(F)[0].toUpperCase() + larga(F).slice(1) : 'Despacho del día');
+  const E = { borrador: ['En preparación', 'sP'], publicado: ['Publicado', 'sU'], cerrado: ['Cerrado', 'sE'] }[D && D.e] || ['Sin armar', 'sX'];
+  $('acc').innerHTML = `<span id="gu" class="chico" aria-live="polite">${D ? 'Guardado ' + esc(D.act.slice(11)) : ''}</span><span class="st ${E[1]}">${E[0]}</span><input type="date" id="fe" aria-label="Día de despacho" style="width:auto" value="${F}">`;
+  $('fe').onchange = e => { if (e.target.value) { aviso(''); abrirDia(e.target.value); } };
+}
+function verDia() {
+  if (F) return abrirDia(F);
+  // Lo más útil al entrar: el despacho de hoy si existe; si no, el que sigue abierto o el próximo día.
+  const h = I.hoy, k = x => I.dias.find(q => q.f === x), d = new Date(h + 'T12:00:00Z'); do d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0);
+  const sig = d.toISOString().slice(0, 10), abiertos = I.dias.filter(x => x.e === 'publicado' && x.f <= h).pop();
+  abrirDia(k(h) && k(h).e !== 'cerrado' ? h : abiertos ? abiertos.f : k(sig) || mk(h).getDay() === 0 || k(h) || +horaYa().slice(0, 2) >= 14 ? sig : h);
+}
+function pinta() {
+  quitarMapa(); cabDia(); const n = todosP().length, r = enCam().length;
+  const P = [['Pedidos', nn(n, 'documento', 'documentos'), n > 0, true], ['Camiones', nn(cams.filter(c => c.va).length, 'camión', 'camiones'), r > 0, n > 0], ['Rutas', r ? nn(r, 'documento en ruta', 'documentos en ruta') : 'Sin armar', r > 0 && !!D, r > 0], ['Enviar', D && D.e !== 'borrador' ? 'Publicado' : 'Programación del día', !!D && D.e !== 'borrador', !!D && r > 0], ['Avance y cierre', D && D.e === 'cerrado' ? 'Cerrado' : D && r ? pct(enCam().filter(d => d.s === 'E').length, r) + ' entregado' : 'Estados', !!D && D.e === 'cerrado', !!D && r > 0]];
+  m.innerHTML = `<ol class="pasos">${P.map((p, i) => `<li style="flex:1;display:flex"><button data-p="${i + 1}" class="${p[2] ? 'ok' : ''}" ${paso === i + 1 ? 'aria-current="step"' : ''} ${p[3] ? '' : 'disabled'}><i>${i + 1}</i><span><b>${p[0]}</b><span>${p[1]}</span></span></button></li>`).join('')}</ol><div id="z" style="display:flex;flex-direction:column;gap:14px;min-width:0"></div>`;
+  m.querySelectorAll('[data-p]').forEach(b => b.onclick = () => irPaso(+b.dataset.p));
+  [0, paso1, paso2, paso3, paso4, paso5][paso]();
+}
+async function irPaso(p) { aviso(''); await terminar(); paso = p; abierto = null; pinta(); scrollTo(0, 0); }
+
+// ---- Guardado ----
+function cambio() { // guarda solo, un momento después del último cambio
+  sucio = true; const g = $('gu'); if (g) g.textContent = 'Guardando…'; clearTimeout(espera); espera = setTimeout(() => guardar(), 900);
+}
+async function terminar() { if (sucio) await guardar(); else await turnoG; }
+function guardar(estado) { clearTimeout(espera); return turnoG = turnoG.then(() => guardar1(estado)); }
+async function guardar1(estado) {
+  if (!I.edita || !sucio && !estado) return true; sucio = false; const f = F, foto = JSON.stringify(diaAct());
+  const r = await api({ a: 'rutaGuardar', fecha: f, base: D ? D.ver : 0, estado, dia: JSON.parse(foto) }); if (f !== F) return r.ok;
+  if (r.ok) { // Los objetos en pantalla se conservan (los botones apuntan a ellos): solo reciben su número.
+    const a = diaAct(); if (JSON.stringify(a) === foto) { const n = Dia.todos(r.dia); Dia.todos(a).forEach((d, i) => { d.u = n[i].u; }); } D = { f, e: r.dia.e, ver: r.dia.ver, act: r.dia.act }; indice(r.dia); sessionStorage.removeItem(COPIA); if ($('gu')) $('gu').textContent = 'Guardado ' + r.dia.act.slice(11); return true; }
+  if (r.conflicto) { tomar(r.dia); pinta(); aviso(r.error, 'mal'); return false; }
+  sucio = true; if ($('gu')) $('gu').textContent = 'Sin guardar'; aviso(r.error + ' Los cambios siguen en pantalla.', 'mal'); return false;
+}
+addEventListener('beforeunload', e => { if (sucio) e.preventDefault(); });
+
+// ---- Paso 1: pedidos ----
+const dist = d => R.distrito(d.r), prov = d => R.esProv(d.r);
+function toca(d) { if (prov(d)) return '<span class="et i">Provincia: agencia</span>'; const q = R.diasDe(dist(d), d.v); return !q.length ? '' : q.includes(R.diaSemana(F)) ? '<span class="et" style="background:var(--okb);color:var(--ok)">En su día</span>' : `<span class="et a">Le toca ${q.map(i => R.DIAS[i]).join(' o ')}</span>`; }
+function paso1() {
+  const L = todosP(), ed = edita(), imp = L.reduce((a, d) => a + (d.i || 0), 0), sueltos = Dia.arrastre(prev).filter(d => !L.some(x => Dia.clave(x) === Dia.clave(d))), falta = sueltos.filter(d => !d.viejo), viejos = sueltos.filter(d => d.viejo), sf = L.filter(d => d.sf).length;
+  $('z').innerHTML = `${ed ? `<section class="caja"><h2>Sube los pedidos del sistema</h2><p class="sub">Los reportes de despacho tal como salen del sistema, todos juntos. Los que quedaron pendientes de los días anteriores ya están en la lista.</p>
+  <div class="suelta" id="su"><p style="margin-bottom:10px">Arrastra aquí los Excel o elígelos de tu carpeta</p><label class="btn pri">Elegir archivos<input type="file" id="fi" multiple accept=".xlsx,.xls,.xlsm" hidden></label></div><div id="lee" aria-live="polite"></div>
+  <details style="margin-top:12px"><summary>Agregar un pedido a mano</summary><form class="campos" id="man"><label class="c">Cliente<input type="text" name="c" required maxlength="120"></label><label class="c">Dirección<input type="text" name="r" required maxlength="200"></label><label class="c">Distrito<input type="text" name="z" required maxlength="40"></label><label class="c">Vendedor<input type="text" name="v" list="vs" maxlength="80"></label><label class="c">N.º de documento<input type="text" name="n" required maxlength="24"></label><button class="btn">Agregar</button></form><datalist id="vs">${[...new Set(L.concat(prev.flatMap(Dia.todos)).map(d => d.v))].filter(Boolean).sort().map(v => `<option value="${esc(v)}">`).join('')}</datalist></details></section>` : ''}
+  ${falta.length && ed ? `<div class="aviso">${nn(falta.length, 'pedido quedó pendiente', 'pedidos quedaron pendientes')} el último día y no ${falta.length === 1 ? 'está' : 'están'} en este despacho. <button class="btn mini" id="af">Agregar</button></div>` : ''}
+  ${sf ? `<div class="aviso">${nn(sf, 'pedido salió', 'pedidos salieron')} el último día y nadie marcó cómo ${sf === 1 ? 'terminó' : 'terminaron'}. Quita ${sf === 1 ? 'el que ya se entregó' : 'los que ya se entregaron'}.</div>` : ''}
+  <section class="caja"><div class="titc"><div><h2>Pedidos por despachar</h2><p class="chico">${nn(L.length, 'documento', 'documentos')}${imp ? ' · ' + soles(imp) + ' en los pedidos con importe' : ''}</p></div>${ed && L.length ? '<button class="btn pri" id="sg">Siguiente: camiones</button>' : ''}</div>
+  ${L.length ? `<div class="tw"><table><thead><tr><th>Cliente y dirección</th><th>Vendedor</th><th>Documento</th><th>Origen</th><th>Día</th>${ed ? '<th></th>' : ''}</tr></thead><tbody>${L.map((d, i) => `<tr><td><b>${esc(d.c)}</b><div class="dir">${esc(Dia.corta(d.r))}</div></td><td>${esc(d.v)}</td><td>${esc(d.n)}${d.i ? `<div class="chico">${soles(d.i)}${d.k ? ', contado' : ''}</div>` : ''}</td><td>${d.sf ? '<span class="et r">Salió el ' + esc(ddmm(d.de).slice(0, 5)) + ', sin estado final</span>' : d.s === 'M' ? '<span class="et i">Embalado</span>' : d.de ? '<span class="et a">Quedó del ' + esc(ddmm(d.de).slice(0, 5)) + '</span>' : d.a ? '<span class="et a">Reprogramado</span>' : 'Nuevo'}</td><td>${toca(d)}</td>${ed ? `<td><button class="btn mini" data-q="${i}" aria-label="Quitar ${esc(d.c)}">Quitar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<p class="sub">Todavía no hay pedidos. Sube los reportes del sistema para empezar.</p>'}</section>
+  ${ed && viejos.length ? `<details class="caja"><summary>${nn(viejos.length, 'pedido anterior', 'pedidos anteriores')} sin resultado final</summary><p class="sub">Quedaron reprogramados o pendientes y no figuran en el último día. Agrega solo los que todavía faltan entregar.</p><div class="tw"><table><tbody>${viejos.map((d, i) => `<tr><td><b>${esc(d.c)}</b><div class="dir">${esc(Dia.corta(d.r))}</div></td><td>${esc(d.n)}</td><td>${esc(ddmm(d.de).slice(0, 5))}</td><td><button class="btn mini" data-j="${i}">Agregar</button></td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
+  if (!ed) return;
+  $('fi').onchange = e => leer(e.target.files); const s = $('su');
+  s.ondragover = e => { e.preventDefault(); s.classList.add('on'); }; s.ondragleave = () => s.classList.remove('on'); s.ondrop = e => { e.preventDefault(); s.classList.remove('on'); leer(e.dataTransfer.files); };
+  if ($('af')) $('af').onclick = () => sumar(falta);
+  if ($('sg')) $('sg').onclick = () => irPaso(2);
+  $('man').onsubmit = e => { e.preventDefault(); const q = Object.fromEntries(new FormData(e.target)); sumar([{ c: q.c.trim().toUpperCase(), r: `${q.r.trim()} - ${q.z.trim()},${/^(callao|ventanilla|bellavista|la perla|la punta|mi per[uú]|carmen de la legua.*)$/i.test(q.z.trim()) ? 'PROV. CONST. DEL CALLAO,CALLAO' : 'LIMA,LIMA'}`.toUpperCase(), v: q.v.trim().toUpperCase(), n: q.n.trim(), p: '', s: 'P', w: 1 }]); };
+  $('z').querySelectorAll('[data-j]').forEach(b => b.onclick = () => sumar([viejos[b.dataset.j]]));
+  $('z').querySelectorAll('[data-q]').forEach(b => b.onclick = () => { const d = L[b.dataset.q]; cams.forEach(c => { c.d = c.d.filter(x => x !== d); }); pen = pen.filter(x => x !== d); tocado(); });
+}
+function tocado() { if (D) cambio(); else try { sessionStorage.setItem(COPIA, JSON.stringify({ f: F, pen: pen.filter(d => !d.de) })); } catch (e) { /* sin copia */ } pinta(); }
+function sumar(N) { const L = todosP(), k = new Set(L.map(Dia.clave)), n = N.filter(d => !d.n || !k.has(Dia.clave(d))); Dia.juntar(L, N).forEach((x, i) => { if (i < L.length) { if (x.i) L[i].i = x.i; if (x.k) L[i].k = 1; } }); pen = pen.concat(n); tocado(); return n.length; }
+async function leer(fs) {
+  const l = $('lee'), txt = []; l.innerHTML = '<p class="sub">Leyendo…</p>'; const ya = new Set(prev.flatMap(Dia.todos).filter(d => d.s === 'E' && d.n).map(Dia.clave)); let nue = [];
+  try { await lib(); } catch (e) { l.innerHTML = '<div class="aviso mal">No se pudo cargar el lector de Excel. Recarga la página.</div>'; return; }
+  for (const f of fs) {
+    try {
+      const w = XLSX.read(await f.arrayBuffer()), s = R.leerSistema(filasDe(w.Sheets[w.SheetNames[0]]));
+      if (!s) { txt.push(['mal', w.SheetNames.some(R.fechaHoja) ? `${f.name} es el Excel de rutas del almacén. Para archivar esos días, impórtalo en Histórico.` : `${f.name} no es un reporte de despacho del sistema.`]); continue; }
+      const L = s.map(Dia.docSistema), n = L.filter(d => !ya.has(Dia.clave(d))); nue = nue.concat(n); txt.push(['bien', `${f.name}: ${nn(L.length, 'documento', 'documentos')}${n.length < L.length ? `, ${L.length - n.length} ya entregados que no se agregan` : ''}`]);
+    } catch (e) { txt.push(['mal', `No pude leer ${f.name}. Ciérralo en Excel y vuelve a subirlo.`]); }
+  }
+  const n = sumar(nue), rep = nue.length - n; if (rep) txt.push(['', `${rep} ya estaban en la lista y no se repiten.`]);
+  $('lee').innerHTML = txt.map(([k, t]) => `<div class="aviso ${k}" style="margin-top:8px">${esc(t)}</div>`).join('');
+}
+
+// ---- Paso 2: camiones ----
+function paso2() {
+  const ed = edita(), bl = marcados();
+  $('z').innerHTML = `<section class="caja"><h2>¿Qué camiones salen?</h2><p class="sub">Marca los que salen y corrige lo que cambió. "Máx." limita las paradas de un camión; vacío deja que la página reparta según el tiempo.</p>
+  <div class="cam cabe"><span></span><span>Chofer</span><span>Placa</span><span>Celular</span><span>Auxiliares (separados con /)</span><span>Máx.</span></div>
+  ${cams.map((c, i) => `<div class="cam" data-i="${i}"><input type="checkbox" data-k="va" ${c.va ? 'checked' : ''} ${ed ? '' : 'disabled'} aria-label="Sale ${esc(c.ch || 'este camión')}">${[['ch', 'Chofer', 'text', ''], ['pl', 'Placa', 'text', ''], ['cel', 'Celular', 'tel', 'an'], ['aux', 'Auxiliares', 'text', 'an']].map(([k, t, y, z]) => `<input type="${y}" class="${z}" data-k="${k}" placeholder="${t}" aria-label="${t}" value="${esc(c[k])}" ${ed ? '' : 'disabled'}>`).join('')}<input type="number" class="an" min="1" max="60" data-k="tope" placeholder="Máx." aria-label="Máximo de paradas" value="${esc(c.tope)}" ${ed ? '' : 'disabled'}></div>`).join('')}
+  ${bl ? '<div class="aviso" style="margin-top:12px">Ya hay entregas marcadas: las rutas no se pueden volver a proponer. Mueve los pedidos a mano en Rutas.</div>' : enCam().length ? '<div class="aviso" style="margin-top:12px">Este día ya tiene rutas. Si las propones otra vez, se reemplazan.</div>' : ''}
+  ${ed ? `<div class="botones"><button class="btn" id="mas">Agregar camión</button><button class="btn pri" id="pr" ${bl ? 'disabled' : ''}>${enCam().length ? 'Volver a proponer rutas' : 'Proponer rutas'}</button>${enCam().length ? '<button class="btn" id="sg">Ir a Rutas</button>' : ''}</div><div id="ep" aria-live="polite"></div>` : ''}</section>`;
+  $('z').querySelectorAll('.cam[data-i] input').forEach(x => x.onchange = () => {
+    const c = cams[x.closest('.cam').dataset.i], k = x.dataset.k; c[k] = k === 'va' ? x.checked : k === 'tope' ? Math.max(0, parseInt(x.value, 10) || 0) || '' : k === 'cel' ? x.value.replace(/\D/g, '') : x.value.trim().toUpperCase();
+    if (k === 'va' && !x.checked && c.d.length) { if (c.d.some(d => d.s !== 'U')) { c.va = true; x.checked = true; return aviso('Ese camión ya tiene entregas marcadas.', 'mal'); } c.d.forEach(d => { d.s = 'P'; }); pen = pen.concat(c.d); c.d = []; aviso('Los pedidos de ese camión pasaron a pendientes.'); cambio(); pinta(); }
+    else if (D && c.d.length && k !== 'tope') cambio();
+  });
+  if ($('mas')) $('mas').onclick = () => { cams.push({ va: true, ch: '', cel: '', pl: '', aux: '', tope: '', d: [] }); pinta(); const q = $('z').querySelectorAll('[data-k=ch]'); q[q.length - 1].focus(); };
+  if ($('pr')) $('pr').onclick = proponer; if ($('sg')) $('sg').onclick = () => irPaso(3);
+}
+/** Busca las coordenadas que falten. */
+async function ubicar(L) {
+  const f = [...new Map(L.filter(d => !geo.has(Dia.claveR(d))).map(d => [Dia.claveR(d), d])).values()]; if (!f.length && Object.keys(zonas).length) return true;
+  const r = await api({ a: 'ubicar', items: f.map(d => ({ cliente: d.c, dir: d.r })) }); if (!r.ok) { aviso(r.error, 'mal'); return false; }
+  zonas = r.zonas; f.forEach((d, i) => geo.set(Dia.claveR(d), r.items[i])); return true;
+}
+/** Documentos -> paradas, en el orden en que vienen. Cada documento lleva su original en _. */
+function paradas(L) {
+  const Q = L.map((d, i) => ({ cliente: d.c, dir: d.r, vend: d.v, docs: d.n + ' ' + i, arrastre: d.a, _: d }));
+  return Dia.conHorario(R.agrupar(Q, L.map(d => geo.get(Dia.claveR(d)) || {}), zonas, F), I.hor, F);
+}
+const suelta = S => S.flatMap(s => s.docs.map(q => q._));
+async function proponer() {
+  const K = cams.filter(c => c.va), n = K.map(c => c.ch), e = $('ep'), mal = t => { e.innerHTML = `<div class="aviso mal" style="margin-top:12px">${t}</div>`; };
+  if (!K.length) return mal('Marca al menos un camión.'); if (n.some(x => !x) || new Set(n).size !== n.length) return mal('Cada camión marcado necesita un chofer distinto.');
+  $('pr').disabled = true; e.innerHTML = '<p class="sub" style="margin-top:12px">Buscando las ubicaciones y armando las rutas…</p>';
+  if (!await ubicar(todosP())) { $('pr').disabled = false; e.innerHTML = ''; return; } await new Promise(r => setTimeout(r, 30));
+  const L = todosP().filter(d => d.s !== 'M' && d.s !== 'X' && d.s !== 'E'), re = todosP().filter(d => !L.includes(d)), S = paradas(L); if (!S.length) { $('pr').disabled = false; return mal('No hay pedidos para repartir.'); }
+  const x = Dia.proponer(S, K.map(c => c.tope || Math.ceil(S.length / K.length) + 3)); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
+  sucio = true; if (await guardar()) { paso = 3; aviso(''); pinta(); scrollTo(0, 0); } else pinta();
+}
+
+// ---- Paso 3: rutas ----
+async function paso3() {
+  $('z').innerHTML = '<p class="sub">Preparando el mapa…</p>'; const yo = carga; if (!await ubicar(todosP())) { $('z').innerHTML = ''; return; } if (yo !== carga || paso !== 3 || vista !== 'dia') return;
+  const ed = edita(), K = cams.filter(c => c.va || c.d.length), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat(), con = E.filter(s => s.tipo !== 'provincia');
+  const ap = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length, tarde = X.reduce((a, x) => a + x.eta.filter(q => q.tarde).length, 0), dn = E.filter(s => s.diaNo).length, fin = Math.max(...X.map(x => x.fin), 0);
+  const eti = (s, q) => [s.arrastre && '<span class="et">Reprogramado</span>', s.fuera && `<span class="et a">Fuera de día${s.toca.length ? ': le toca ' + s.toca.map(i => R.DIAS[i]).join(' o ') : ''}</span>`, s.tipo === 'zona' && '<span class="et a">Ubicación aproximada</span>', s.tipo === 'nada' && '<span class="et r">Distrito no reconocido</span>', s.diaNo && '<span class="et r">No recibe este día</span>', (s.desde != null || s.hasta != null) && `<span class="et ${q && q.tarde ? 'r' : 'i'}">Recibe ${s.desde != null ? 'desde ' + Dia.hhmm(s.desde) : ''}${s.hasta != null ? ' hasta ' + Dia.hhmm(s.hasta) : ''}</span>`].filter(Boolean).join('');
+  const par = (s, i, k, q, n) => `<div class="par">${k < 0 ? '<span></span>' : `<span class="n" style="background:${COL[k % COL.length]}">${i + 1}</span>`}<div>${[...new Set(s.docs.map(d => d.cliente))].map(c => `<b>${esc(c)}</b>`).join('<br>')}<div class="dir">${esc(s.tipo === 'provincia' ? 'Agencia de transporte. Destino: ' + [...new Set(s.docs.map(d => d.dir))].join(' · ') : Dia.corta(s.docs[0].dir))}</div><div class="chico">${q ? 'Llega ' + Dia.hhmm(q.llega) + ' aprox. · ' : ''}Doc. ${s.docs.map(d => esc(d._.n || 's/n')).join(', ')}</div>${eti(s, q)}${s.nota ? `<div class="chico">${esc(s.nota)}</div>` : ''}
+  ${ed ? `<div class="ctl"><select data-k="${k}" data-i="${i}" aria-label="Camión de ${esc(s.docs[0].cliente)}"><option value="-1" ${k < 0 ? 'selected' : ''}>Dejar pendiente</option>${K.map((c, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(c.ch || 'Sin nombre')}</option>`).join('')}</select>${k < 0 ? '' : `<button class="btn mini ic" data-m="${k},${i},-1" ${i ? '' : 'disabled'} aria-label="Subir">↑</button><button class="btn mini ic" data-m="${k},${i},1" ${i < n - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button>`}</div>` : ''}</div></div>`;
+  $('z').innerHTML = `<div class="kpis">${[[enCam().length, 'documentos en ruta'], [E.length, E.length === 1 ? 'parada' : 'paradas'], [K.filter(c => c.d.length).length, K.filter(c => c.d.length).length === 1 ? 'camión' : 'camiones'], [Math.round(A.reduce((a, r) => a + R.km(r), 0)), 'km estimados'], [Dia.hhmm(fin), 'regreso del último'], [pct(con.filter(s => s.enDia).length, con.length), 'en su día de despacho']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>
+  ${tarde ? `<div class="aviso mal">${nn(tarde, 'parada llegaría', 'paradas llegarían')} fuera de su horario de recepción. ${tarde === 1 ? 'Está marcada' : 'Están marcadas'} en rojo: súbela en el orden o pásala a otro camión.</div>` : ''}${dn ? `<div class="aviso mal">${nn(dn, 'cliente no recibe', 'clientes no reciben')} este día de la semana.</div>` : ''}${ap ? `<div class="aviso">${ap} de ${E.length} paradas usan una ubicación aproximada. Revisa su orden y que el chofer se guíe por la dirección.</div>` : ''}
+  <div id="mapa"></div><div class="rutas">${K.map((c, k) => `<section class="caja"><div class="titc" style="margin:0"><h3><i class="pt" style="background:${COL[k % COL.length]}"></i>${esc(c.ch || 'Sin nombre')} · ${esc(c.pl || 'sin placa')}</h3>${ed && A[k].length > 2 ? `<button class="btn mini" data-o="${k}">Mejor orden</button>` : ''}</div><p class="chico">${nn(A[k].length, 'parada', 'paradas')} · ${Math.round(R.km(A[k]))} km · ${A[k].length ? 'regresa ' + Dia.hhmm(X[k].fin) + ' aprox.' : 'sin pedidos'}</p>${A[k].map((s, i) => par(s, i, k, X[k].eta[i], A[k].length)).join('')}</section>`).join('')}
+  ${Pn.length ? `<section class="caja"><h3>Quedan pendientes</h3><p class="chico">${nn(pen.length, 'documento', 'documentos')}. Pasan solos al siguiente despacho.</p>${Pn.map((s, i) => par(s, i, -1)).join('')}</section>` : ''}</div>
+  <div class="botones"><button class="btn pri" id="sg">Siguiente: enviar</button><span class="chico">Horas y km estimados: salida 7:30, media hora por entrega. No considera el peso de la carga.</span></div>`;
+  const y0 = () => { const y = scrollY; cambio(); pinta(); setTimeout(() => scrollTo(0, y), 60); };
+  $('z').querySelectorAll('select[data-k]').forEach(x => x.onchange = () => {
+    const k = +x.dataset.k, i = +x.dataset.i, a = +x.value, s = k < 0 ? Pn[i] : A[k][i], q = s.docs.map(d => d._); if (k < 0) pen = pen.filter(d => !q.includes(d)); else K[k].d = K[k].d.filter(d => !q.includes(d));
+    if (a < 0) { q.forEach(d => { if (d.s === 'U') d.s = 'P'; }); pen = pen.concat(q); } else { q.forEach(d => { if (/[PM]/.test(d.s)) d.s = 'U'; }); const S = paradas(K[a].d.concat(q)); K[a].d = suelta(Dia.ordenar(S)); K[a].va = true; } y0();
+  });
+  $('z').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const [k, i, d] = b.dataset.m.split(',').map(Number), S = A[k].slice(); [S[i], S[i + d]] = [S[i + d], S[i]]; K[k].d = suelta(S); y0(); });
+  $('z').querySelectorAll('[data-o]').forEach(b => b.onclick = () => { K[b.dataset.o].d = suelta(Dia.ordenar(A[b.dataset.o])); y0(); });
+  $('sg').onclick = () => irPaso(4); mapa(A, K, X);
+}
+function mapa(A, K, X) {
+  quitarMapa(); const mp = mapaL = L.map('mapa', { zoomSnap: .5 }).setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false); negociosMapa(mp, '#5b6673', true); fondoMapa(mp); pantallaCompleta(mp); distritosMapa(mp, n => n.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase()));
+  const T = [R.ALMACEN]; L.marker(R.ALMACEN, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: '<span style="background:#000">A</span>' }), zIndexOffset: 900 }).bindPopup('Almacén').addTo(mp);
+  A.forEach((r, k) => { if (!r.length) return; const c = COL[k % COL.length]; L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 4, opacity: .8 }).addTo(mp);
+    r.forEach((s, i) => { T.push(s.p); L.marker(s.p, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: `<span style="background:${c}">${i + 1}</span>` }) }).bindPopup(`<b>${i + 1}. ${esc(s.docs[0].cliente)}</b><br>${esc(Dia.corta(s.docs[0].dir))}<br>${esc(K[k].ch)}, llega ${Dia.hhmm(X[k].eta[i].llega)} aprox.`).addTo(mp); }); });
+  mp.fitBounds(T, { padding: [28, 28], animate: false });
+}
+
+// ---- Partes para el grupo ----
+/** Cuadros e texto listos para WhatsApp. */
+function parte(caja, dia, f, t, cerrado) {
+  const hr = t === 'avance' ? horaYa() : '', sello = ddmm(f) + (hr ? ' ' + hr : ''), B = dia.cam.filter(c => c.d.length).map(c => t === 'inicio' ? { ...c, d: c.d.map(d => ({ ...d, s: 'U' })) } : c), P = dia.pen.length ? [{ pen: 1, d: dia.pen }] : [];
+  const TX = Dia.texto(t === 'inicio' ? { cam: B, pen: dia.pen } : dia, t, larga(f), hr), todo = Dia.lienzo([...B, ...(t === 'avance' ? [] : P)], sello), nom = { inicio: 'Programacion', avance: 'Avance', final: 'Cierre' }[t] + ' ' + ddmm(f).replace(/\//g, '-');
+  const blob = c => new Promise(r => c.toBlob(r, 'image/png')), di = t => { caja.querySelector('.di').textContent = t; };
+  const baja = async (c, n) => { const a = document.createElement('a'); a.href = URL.createObjectURL(await blob(c)); a.download = n + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const copia = async (c, n) => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob(c) })]); di('Imagen copiada. Pégala en el grupo con Ctrl + V.'); } catch (e) { await baja(c, n); di('Este navegador no deja copiar imágenes: se descargó.'); } };
+  caja.innerHTML = `<div class="botones" style="margin-top:0"><button class="btn pri" data-x="img">Copiar imagen</button><button class="btn" data-x="txt">Copiar texto</button><button class="btn" data-x="baja">Descargar imagen</button><button class="btn wa" data-x="comp" hidden>Compartir por WhatsApp</button><span class="di chico" aria-live="polite"></span></div>
+  <div class="botones" style="margin-top:8px"><span class="chico">Un solo cuadro:</span>${[...B, ...P].map((b, i) => `<button class="btn mini" data-c="${i}">${esc(b.pen ? 'Pendientes' : b.ch)}</button>`).join('')}</div><pre>${esc(TX)}</pre><div class="tw"></div>`;
+  caja.querySelector('.tw').append(todo); const q = k => caja.querySelector(`[data-x=${k}]`);
+  q('img').onclick = () => copia(todo, nom); q('baja').onclick = () => baja(todo, nom); q('txt').onclick = async () => { try { await navigator.clipboard.writeText(TX); di('Texto copiado.'); } catch (e) { prompt('Copia el texto:', TX); } };
+  caja.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const x = [...B, ...P][b.dataset.c]; copia(Dia.lienzo([x], sello), nom + ' ' + (x.pen ? 'pendientes' : x.ch)); });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] })) { q('comp').hidden = false; q('comp').onclick = async () => { try { await navigator.share({ files: [new File([await blob(todo)], nom + '.png', { type: 'image/png' })], text: TX }); } catch (e) { /* canceló */ } }; }
+}
+/** Hoja con el formato del Excel del almacén. */
+async function excel(dia, f) {
+  await lib(); const A = [], cab = ['CLIENTES', 'RUTA', 'VENDEDOR', 'STATUS', 'PDE', '# DOC', 'VUELTAS'], fl = (d, v) => [d.c, d.r, d.v, Dia.etiqueta(d), d.p, d.n, v], g = f.split('-').reverse().join('-');
+  dia.cam.forEach(c => { if (!c.d.length) return; const x = String(c.aux || '').split(' / ').filter(Boolean); A.push([g, 'DESPACHO SAGA CORP / SAGA DIS', 'CHOFER: ' + c.ch + (c.cel ? ' - ' + c.cel : ''), 'AUXILIAR: ' + (x[0] || ''), '', '', c.pl]); x.slice(1).forEach(y => A.push(['', '', '', 'AUXILIAR: ' + y])); A.push(cab); c.d.forEach(d => A.push(fl(d, Dia.VUELTAS[d.w || 1]))); A.push([], []); });
+  A.push(['PENDIENTES ' + ddmm(f)], cab); dia.pen.forEach(d => A.push(fl(d, '')));
+  const w = XLSX.utils.aoa_to_sheet(A), b = XLSX.utils.book_new(); w['!cols'] = [42, 70, 38, 28, 10, 12, 12].map(wch => ({ wch })); XLSX.utils.book_append_sheet(b, w, g); XLSX.writeFile(b, 'Rutas ' + g + '.xlsx');
+}
+async function imprimir() {
+  if (!await ubicar(enCam())) return;
+  $('imp').innerHTML = cams.filter(c => c.d.length).map(c => { const S = paradas(c.d), X = Dia.simular(S), co = c.d.reduce((a, d) => a + (d.k ? d.i || 0 : 0), 0); return `<section><h2>${esc(c.ch)} · ${esc(c.pl)}</h2><p>${esc(larga(F))} · ${nn(S.length, 'parada', 'paradas')} · unos ${Math.round(R.km(S))} km · regresa ${Dia.hhmm(X.fin)} aprox.${c.aux ? ' · Auxiliar: ' + esc(c.aux) : ''}</p><table><thead><tr><th>#</th><th>Llega</th><th>Cliente y dirección</th><th>Documento</th><th>Importe S/</th><th>Cobrar S/</th><th style="width:22%">Entregado / motivo</th></tr></thead><tbody>${S.map((s, i) => { const q = s.docs.map(d => d._), im = q.reduce((a, d) => a + (d.i || 0), 0), k = q.reduce((a, d) => a + (d.k ? d.i || 0 : 0), 0); return `<tr><td>${i + 1}</td><td>${Dia.hhmm(X.eta[i].llega)}</td><td>${[...new Map(q.map(d => [Dia.claveR({ ...d, n: '' }), d])).values()].map(d => `<b>${esc(d.c)}</b><br>${esc(Dia.corta(d.r))}`).join('<br>')}${s.tipo === 'zona' ? '<br>Ubicación aproximada: guiarse por la dirección.' : ''}${s.desde != null || s.hasta != null ? `<br>Recibe ${s.desde != null ? 'desde ' + Dia.hhmm(s.desde) : ''}${s.hasta != null ? ' hasta ' + Dia.hhmm(s.hasta) : ''}.` : ''}${s.nota ? '<br>' + esc(s.nota) : ''}</td><td>${q.map(d => esc(d.n)).join('<br>')}</td><td class="r">${im ? im.toFixed(2) : ''}</td><td class="r">${k ? k.toFixed(2) : ''}</td><td></td></tr>`; }).join('')}</tbody></table>${co ? `<p><b>Total por cobrar al contado: ${soles(co)}</b></p>` : ''}</section>`; }).join('');
+  window.print();
+}
+
+// ---- Paso 4: enviar ----
+function paso4() {
+  const pub = D.e !== 'borrador', ed = edita(), cel = c => (I.choferes.find(x => x.chofer === c.ch) || {}).h;
+  const url = h => location.href.split('#')[0].replace(/[^\/]*$/, '') + 'chofer.html#h=' + h;
+  $('z').innerHTML = `<div class="dosc"><section class="caja"><h2>1. Publica las rutas</h2><p class="sub">${pub ? 'Publicadas. Si cambias algo en Rutas, vuelve a publicar para que los choferes lo vean.' : 'Los choferes ven sus paradas en su enlace, con el mapa. Desde ese momento se puede marcar el avance.'}</p>${ed ? `<button class="btn pri" id="pu">${pub ? 'Volver a publicar' : 'Publicar para los choferes'}</button>` : ''}<div id="rp" aria-live="polite"></div>
+  ${pub && I.edita ? `<h3 style="margin-top:16px">Enlace de cada chofer</h3>${cams.filter(c => c.d.length).map(c => { const h = cel(c); return `<div class="botones" style="margin-top:8px"><b style="min-width:110px">${esc(c.ch)}</b>${h ? `<a class="btn mini wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Aquí ves tus entregas del ' + larga(F) + ': ' + url(h))}">WhatsApp</a><button class="btn mini" data-u="${esc(url(h))}">Copiar enlace</button>` : '<span class="chico">Se crea al publicar.</span>'}</div>`; }).join('')}` : ''}</section>
+  <section class="caja"><h2>2. Hojas para la carga</h2><p class="sub">Una hoja por camión, con el orden de paradas, documentos y lo que se cobra.</p><div class="botones"><button class="btn" id="im">Imprimir hojas</button><button class="btn" id="xl">Descargar Excel</button></div></section></div>
+  <section class="caja parte"><h2>3. Envía la programación al grupo</h2><p class="sub">Copia la imagen y el texto, y pégalos en el grupo de WhatsApp.</p><div id="pt"></div></section>${pub ? '<div class="botones"><button class="btn pri" id="sg">Siguiente: avance</button></div>' : ''}`;
+  parte($('pt'), diaAct(), F, 'inicio'); $('im').onclick = imprimir; $('xl').onclick = () => excel(diaAct(), F); if ($('sg')) $('sg').onclick = () => irPaso(5);
+  $('z').querySelectorAll('[data-u]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.u); b.textContent = 'Copiado'; } catch (e) { prompt('Copia el enlace:', b.dataset.u); } });
+  if ($('pu')) $('pu').onclick = async e => {
+    if (cams.some(c => c.d.length && !c.ch)) { $('rp').innerHTML = '<div class="aviso mal" style="margin-top:10px">Hay un camión sin chofer. Complétalo en Camiones.</div>'; return; }
+    e.target.disabled = true; e.target.textContent = 'Publicando…'; if (!await guardar('publicado')) { pinta(); return; }
+    const cam = cams.filter(c => c.d.length).map(c => { const o = new Map(); c.d.forEach(d => { const k = Dia.claveR({ ...d, n: '' }) + d.w, y = o.get(k); if (y) y.docs += ', ' + d.n; else o.set(k, { cliente: d.c, dir: d.r, vend: d.v, docs: d.n, vuelta: Dia.VUELTAS[d.w || 1], status: d.a ? 'EN RUTA / REPROG' : 'EN RUTA' }); }); return { chofer: c.ch, celular: c.cel, placa: c.pl, auxiliar: c.aux, paradas: [...o.values()] }; });
+    const r = await api({ a: 'despacho', fecha: F, camiones: cam }); if (r.ok) I.choferes = r.choferes; pinta();
+    if (r.ok) aviso('Publicado. Cada chofer ya puede ver sus paradas en su enlace.', 'bien'); else aviso('Las rutas se guardaron, pero los choferes todavía no las ven: ' + r.error, 'mal');
+  };
+}
+
+// ---- Paso 5: avance y cierre ----
+function fila(d, ed) {
+  const op = abierto && abierto.u === d.u ? abierto.s : '';
+  return `<tr data-u="${d.u}"><td><b>${esc(d.c)}</b><div class="dir">${esc(Dia.corta(d.r))}</div></td><td>${esc(d.n)}${d.w > 1 ? `<div class="chico">${Dia.VUELTAS[d.w].toLowerCase()} vuelta</div>` : ''}</td><td><span class="st s${d.s}">${Dia.EST[d.s]}</span>${d.a ? ' <span class="et">Reprog.</span>' : ''}${d.m || d.h ? `<div class="chico">${esc([d.m, d.h].filter(Boolean).join(' · '))}</div>` : ''}</td>
+  ${ed ? `<td><div class="marcas">${/[EGRX]/.test(d.s) ? `<button class="btn mini" data-e="${d.cam ? 'U' : 'P'}">Deshacer</button>` : `<button class="btn mini mE" data-e="E">Entregado</button><button class="btn mini mG" data-e="G" aria-pressed="${op === 'G'}">Reprogramar</button><button class="btn mini mR" data-e="R" aria-pressed="${op === 'R'}">Rechazo</button><button class="btn mini" data-e="X">Anulado</button>`}</div>${op ? `<div class="mot"><p>${op === 'G' ? '¿Por qué se reprograma?' : '¿Por qué lo rechazó?'}</p>${Dia.MOTIVOS[op].map(t => `<button class="btn mini" data-t="${esc(t)}">${esc(t)}</button>`).join('')}<button class="btn mini" data-t="*">Otro…</button></div>` : ''}</td>` : ''}</tr>`;
+}
+function paso5() {
+  const ed = edita() && D.e === 'publicado', L = enCam(), t = Dia.cuenta(L), K = cams.filter(c => c.d.length), bar = q => `<div class="barra" role="img" aria-label="${q.E} entregados, ${q.G} reprogramados, ${q.R} rechazos, ${q.U} en ruta">${['E', 'G', 'R', 'U'].map(k => `<i class="b${k}" style="width:${q.t ? q[k] / q.t * 100 : 0}%"></i>`).join('')}</div>`;
+  const tab = (l, c) => { const q = solo ? l.filter(d => /[UPM]/.test(d.s)) : l; return q.length ? `<div class="tw"><table class="av"><thead><tr><th>Cliente y dirección</th><th>Documento</th><th>Estado</th>${ed ? '<th>Marcar</th>' : ''}</tr></thead><tbody>${q.map(d => fila({ ...d, cam: c }, ed)).join('')}</tbody></table></div>` : '<p class="sub">Nada por marcar.</p>'; };
+  $('z').innerHTML = `${D.e === 'borrador' ? '<div class="aviso">Publica las rutas en el paso Enviar para poder marcar el avance.</div>' : ''}
+  <div class="kpis">${[[t.E + ' de ' + t.t, 'entregados'], [t.U, 'en ruta'], [t.G, 'reprogramados'], [t.R, 'rechazos'], [pen.length, 'pendientes por despachar']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>${bar(t)}
+  ${ed ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="so" ${solo ? 'checked' : ''} style="width:20px;height:20px"> Ver solo lo que falta marcar</label>` : ''}
+  ${K.map((c, i) => { const q = Dia.cuenta(c.d); return `<section class="caja"><div class="titc"><div><h2>${esc(c.ch)} · ${esc(c.pl || 'sin placa')}</h2><p class="chico">${q.E} de ${q.t} entregados${q.U ? ', ' + q.U + ' en ruta' : ''}</p></div>${ed && q.U ? `<button class="btn mini mE" data-todo="${i}">Marcar los ${q.U} en ruta como entregados</button>` : ''}</div>${tab(c.d, 1)}</section>`; }).join('')}
+  ${pen.length ? `<section class="caja"><h2>Pendientes por despachar</h2><p class="sub">No salieron hoy. Márcalos solo si se resolvieron, por ejemplo, si el cliente recogió en el almacén.</p>${tab(pen, 0)}</section>` : ''}
+  <section class="caja parte"><div class="titc"><div><h2>Parte para el grupo</h2><p class="chico">Se arma con los estados de este momento.</p></div><div class="seg">${[['avance', 'Avance'], ['final', 'Cierre']].map(([k, x]) => `<button data-tp="${k}" aria-pressed="${tipo === k}">${x}</button>`).join('')}</div></div><div id="pt"></div></section>
+  ${I.edita && D.e !== 'borrador' ? `<section class="caja"><h2>${D.e === 'cerrado' ? 'Día archivado' : 'Cerrar el día'}</h2><p class="sub">${D.e === 'cerrado' ? 'Quedó en el Histórico. Lo reprogramado y lo pendiente ya aparece en el siguiente despacho.' : t.U ? `Falta marcar ${nn(t.U, 'documento', 'documentos')} en ruta.` : 'Todo está marcado. Al cerrar queda en el Histórico, y lo reprogramado y pendiente pasa al siguiente despacho.'}</p><button class="btn ${D.e === 'cerrado' ? '' : 'pri'}" id="ce" ${D.e !== 'cerrado' && t.U ? 'disabled' : ''}>${D.e === 'cerrado' ? 'Reabrir para corregir' : 'Cerrar y archivar'}</button></section>` : ''}`;
+  if (D.e !== 'cerrado') m.querySelector('[data-p="5"] span span').textContent = pct(t.E, t.t) + ' entregado';
+  parte($('pt'), diaAct(), F, tipo); if ($('so')) $('so').onchange = e => { solo = e.target.checked; paso5(); };
+  $('z').querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { tipo = b.dataset.tp; const y = scrollY; paso5(); scrollTo(0, y); });
+  $('z').querySelectorAll('tr[data-u]').forEach(r => { const u = +r.dataset.u;
+    r.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { const s = b.dataset.e; if (s === 'G' || s === 'R') { abierto = abierto && abierto.u === u && abierto.s === s ? null : { u, s }; const y = scrollY; paso5(); scrollTo(0, y); return; } if (s === 'X' && !confirm('¿Marcar este documento como anulado?')) return; marcar([{ u, s }]); });
+    r.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { let t = b.dataset.t; if (t === '*') { t = (prompt('Escribe el motivo:') || '').trim(); if (!t) return; } marcar([{ u, s: abierto.s, m: t }]); }); });
+  $('z').querySelectorAll('[data-todo]').forEach(b => b.onclick = () => { const c = K[b.dataset.todo], q = c.d.filter(d => d.s === 'U'); if (confirm(`¿Marcar ${nn(q.length, 'documento', 'documentos')} de ${c.ch} como entregados?`)) marcar(q.map(d => ({ u: d.u, s: 'E' }))); });
+  if ($('ce')) $('ce').onclick = async e => { e.target.disabled = true; await turnoG; const r = await api({ a: 'rutaCerrar', fecha: F, abrir: D.e === 'cerrado' }); if (r.dia) tomar(r.dia); tipo = D.e === 'cerrado' ? 'final' : 'avance'; pinta(); aviso(r.ok ? D.e === 'cerrado' ? 'Día cerrado y archivado.' : 'Día abierto para corregir.' : r.error, r.ok ? 'bien' : 'mal'); };
+}
+function marcar(C) { // se ve al instante y se guarda en orden
+  const f = F; abierto = null; const q = new Map(C.map(c => [c.u, c])); todosP().forEach(d => { const c = q.get(d.u); if (c) { d.s = c.s; d.m = c.m; d.h = c.s === 'U' ? '' : horaYa(); } }); const y = scrollY; paso5(); scrollTo(0, y); guardando = true; $('gu').textContent = 'Guardando…';
+  const mio = turnoG = turnoG.then(async () => {
+    const r = await api({ a: 'rutaEstado', fecha: f, cambios: C }); if (f !== F) return;
+    if (r.ok) { if (mio === turnoG) { guardando = false; tomar(r.dia); if ($('gu')) $('gu').textContent = 'Guardado ' + r.dia.act.slice(11); if (vista === 'dia' && paso === 5) { const y = scrollY; paso5(); scrollTo(0, y); } } else D.ver = r.dia.ver; return; }
+    guardando = false; const z = r.dia ? r : await api({ a: 'rutaDia', fecha: f }); if (z.dia) { tomar(z.dia); if (vista === 'dia') pinta(); } else if ($('gu')) $('gu').textContent = 'Sin guardar'; aviso('No se guardó el último cambio. ' + r.error, 'mal');
+  });
+}
+// Trae lo que marcaron otras personas.
+setInterval(async () => { if (document.hidden || vista !== 'dia' || paso !== 5 || !D || sucio || guardando || abierto || D.e === 'cerrado') return; const f = F, v = D.ver, r = await api({ a: 'rutaDia', fecha: f }); if (r.ok && r.dia && f === F && paso === 5 && vista === 'dia' && !sucio && !guardando && !abierto && D.ver === v && r.dia.ver > v) { tomar(r.dia); const y = scrollY; pinta(); scrollTo(0, y); } }, 60000);
+
+// ================= Histórico =================
+let hf = { mes: '', ch: '', q: '' };
+const meses = () => [...new Set(I.dias.map(d => d.f.slice(0, 7)))].sort().reverse(), listos = () => I.dias.filter(d => d.e !== 'borrador');
+function verHist() {
+  titulo('Histórico'); if (!hf.mes) hf.mes = meses()[0] || ''; const chs = [...new Set(listos().flatMap(d => d.r.cam.map(c => c.ch)))].filter(Boolean).sort();
+  m.innerHTML = `<section class="caja"><form class="campos" id="bu"><label class="c">Mes<select id="hm"><option value="*">Todos</option>${meses().map(k => `<option value="${k}" ${k === hf.mes ? 'selected' : ''}>${mesTxt(k)}</option>`).join('')}</select></label><label class="c">Chofer<select id="hc"><option value="">Todos</option>${chs.map(c => `<option ${c === hf.ch ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label><label class="c">Buscar en todos los días<input type="search" id="hq" placeholder="Cliente, documento, dirección o placa" value="${esc(hf.q)}"></label><button class="btn pri">Buscar</button></form></section><div id="hr"></div>
+  ${I.edita ? `<section class="caja"><h2>Traer días del Excel del almacén</h2><p class="sub">Agrega los días que todavía no están aquí. Los que ya existen no se tocan.</p><label class="btn">Elegir Excel de rutas<input type="file" id="hx" accept=".xlsx,.xlsm" hidden></label><div id="hi" aria-live="polite"></div></section>` : ''}`;
+  $('hm').onchange = e => { hf.mes = e.target.value; hf.q = ''; $('hq').value = ''; lista(); }; $('hc').onchange = e => { hf.ch = e.target.value; hf.q = ''; $('hq').value = ''; lista(); };
+  $('bu').onsubmit = e => { e.preventDefault(); hf.q = $('hq').value.trim(); hf.q ? busca() : lista(); }; if ($('hx')) $('hx').onchange = e => importar(e.target.files[0]); hf.q ? busca() : lista();
+}
+function lista() {
+  const L = listos().filter(d => (hf.mes === '*' || d.f.startsWith(hf.mes)) && (!hf.ch || d.r.cam.some(c => c.ch === hf.ch))).reverse(), q = d => hf.ch ? d.r.cam.filter(c => c.ch === hf.ch).reduce((a, c) => ({ doc: a.doc + c.doc, ent: a.ent + c.ent, rep: a.rep + c.rep, rec: a.rec + c.rec, rut: a.rut + c.rut, n: a.n + 1 }), { doc: 0, ent: 0, rep: 0, rec: 0, rut: 0, n: 0 }) : { ...d.r, n: d.r.cam.length };
+  $('hr').innerHTML = L.length ? `<div class="tw"><table><thead><tr><th>Día</th><th>Estado</th><th class="r">Camiones</th><th class="r">Documentos</th><th class="r">Entregados</th><th class="r">Reprog.</th><th class="r">Rechazos</th><th class="r">Sin estado final</th><th></th></tr></thead><tbody>${L.map(d => { const r = q(d); return `<tr><td><b>${ddmm(d.f)}</b> <span class="chico">${esc(larga(d.f).split(',')[0])}</span></td><td>${d.e === 'cerrado' ? 'Archivado' : '<span class="st sU">Abierto</span>'}</td><td class="r">${r.n}</td><td class="r">${r.doc}</td><td class="r">${r.ent} (${pct(r.ent, r.doc)})</td><td class="r">${r.rep}</td><td class="r">${r.rec}</td><td class="r">${r.rut || ''}</td><td><button class="btn mini" data-v="${d.f}">Ver</button></td></tr>`; }).join('')}</tbody></table></div>` : '<p class="sub">No hay días con esos filtros.</p>';
+  $('hr').querySelectorAll('[data-v]').forEach(b => b.onclick = () => verArch(b.dataset.v));
+}
+async function busca() {
+  const q = hf.q; $('hr').innerHTML = '<p class="sub">Buscando…</p>'; const r = await api({ a: 'rutaBuscar', q }); if (vista !== 'hist' || q !== hf.q || !$('hr')) return; if (!r.ok) { $('hr').innerHTML = `<div class="aviso mal">${esc(r.error)}</div>`; return; }
+  $('hr').innerHTML = `<p class="sub">${nn(r.tot, 'resultado', 'resultados')} para "${esc(q)}"${r.tot > r.L.length ? `. Se muestran los ${r.L.length} más recientes` : ''}.</p>${r.L.length ? `<div class="tw"><table><thead><tr><th>Día</th><th>Cliente y dirección</th><th>Documento</th><th>Chofer</th><th>Estado</th><th></th></tr></thead><tbody>${r.L.map(x => `<tr><td>${ddmm(x.f)}</td><td><b>${esc(x.d.c)}</b><div class="dir">${esc(Dia.corta(x.d.r))}</div></td><td>${esc(x.d.n)}</td><td>${esc(x.ch || 'No salió')}${x.pl ? `<div class="chico">${esc(x.pl)}</div>` : ''}</td><td><span class="st s${x.d.s}">${Dia.EST[x.d.s]}</span>${x.d.m ? `<div class="chico">${esc(x.d.m)}</div>` : ''}</td><td><button class="btn mini" data-v="${x.f}">Ver día</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+  $('hr').querySelectorAll('[data-v]').forEach(b => b.onclick = () => verArch(b.dataset.v));
+}
+async function verArch(f) {
+  $('hr').innerHTML = '<p class="sub">Abriendo el día…</p>'; const r = await api({ a: 'rutaDia', fecha: f }); if (vista !== 'hist' || !$('hr')) return; if (!r.ok || !r.dia) { $('hr').innerHTML = `<div class="aviso mal">${esc(r.error || 'Ese día no existe.')}</div>`; return; }
+  const d = r.dia, tab = l => `<div class="tw"><table class="av"><thead><tr><th>Cliente y dirección</th><th>Vendedor</th><th>Documento</th><th>Estado</th></tr></thead><tbody>${l.map(x => `<tr><td><b>${esc(x.c)}</b><div class="dir">${esc(Dia.corta(x.r))}</div></td><td>${esc(x.v)}</td><td>${esc(x.n)}</td><td><span class="st s${x.s}">${Dia.EST[x.s]}</span>${x.a ? ' <span class="et">Reprog.</span>' : ''}${x.m ? `<div class="chico">${esc(x.m)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  $('hr').innerHTML = `<div style="display:flex;flex-direction:column;gap:14px"><div class="titc" style="margin:0"><button class="btn" id="vo">‹ Volver a la lista</button><h2>${esc(larga(f))}</h2><div class="botones" style="margin:0"><button class="btn" id="hxl">Descargar Excel</button><button class="btn" id="had">Abrir en Despacho del día</button></div></div>${d.cam.map(c => { const q = Dia.cuenta(c.d); return `<section class="caja"><h2>${esc(c.ch)} · ${esc(c.pl || 'sin placa')}</h2><p class="chico" style="margin-bottom:10px">${q.E} de ${q.t} entregados${c.aux ? ' · Auxiliar: ' + esc(c.aux) : ''}</p>${tab(c.d)}</section>`; }).join('')}${d.pen.length ? `<section class="caja"><h2>Pendientes de ese día</h2><div style="height:8px"></div>${tab(d.pen)}</section>` : ''}<section class="caja parte"><h2>Parte de cierre</h2><div style="height:8px"></div><div id="pt"></div></section></div>`;
+  parte($('pt'), d, f, 'final'); $('vo').onclick = () => hf.q ? busca() : lista(); $('hxl').onclick = () => excel(d, f); $('had').onclick = () => { F = f; ir('dia'); }; scrollTo(0, 0);
+}
+async function importar(f) {
+  const z = $('hi'), di = (t, k) => { z.innerHTML = `<div class="aviso ${k || 'inf'}" style="margin-top:10px">${esc(t)}</div>`; }; if (!f) return; di('Leyendo el Excel…');
+  try {
+    await lib(); const b = await f.arrayBuffer(), hay = new Set(I.dias.map(d => d.f)), hs = XLSX.read(b, { bookSheets: true }).SheetNames, nu = hs.filter(n => { const x = R.fechaHoja(n); return x && x <= hoyL() && x >= '2026-01-01' && !hay.has(x); });
+    if (!hs.some(R.fechaHoja)) return di('Ese archivo no es el Excel de rutas: no tiene hojas con fecha.', 'mal'); if (!nu.length) return di('Todos los días de ese Excel ya están en el Histórico.', 'bien');
+    const w = XLSX.read(b, { sheets: nu }).Sheets, L = nu.map(n => Dia.diaDeHoja(R.fechaHoja(n), R.leerHoja(filasDe(w[n])))).filter(d => d.cam.length); let ok = 0;
+    for (let i = 0; i < L.length; i += 20) { di(`Guardando ${Math.min(i + 20, L.length)} de ${L.length} días…`); const r = await api({ a: 'rutasCargar', dias: L.slice(i, i + 20) }); if (!r.ok) throw r; ok += r.nuevos; }
+    const r = await api({ a: 'rutasInicio' }); if (r.ok) I = r; if (vista === 'hist') { hf.mes = ''; verHist(); if ($('hi')) $('hi').innerHTML = `<div class="aviso bien" style="margin-top:10px">${nn(ok, 'día agregado', 'días agregados')} al Histórico.</div>`; }
+  } catch (e) { di(e.error || 'No pude leer ese archivo. Ciérralo en Excel y vuelve a intentar.', 'mal'); }
+}
+
+// ================= Indicadores =================
+let im = '';
+function verInd() {
+  titulo('Indicadores'); const M = meses(); if (!im) im = M[0] || '*'; const L = listos().filter(d => im === '*' || d.f.startsWith(im)), S = (l, k) => l.reduce((a, d) => a + (d.r[k] || 0), 0), t = {}; ['doc', 'ent', 'rep', 'rec', 'rut', 'anu'].forEach(k => { t[k] = S(L, k); });
+  const ch = {}, mo = {}; L.forEach(d => { d.r.cam.forEach(c => { const y = ch[c.ch] = ch[c.ch] || { dias: 0, doc: 0, ent: 0, rep: 0, rec: 0, rut: 0 }; y.dias++; ['doc', 'ent', 'rep', 'rec', 'rut'].forEach(k => { y[k] += c[k]; }); }); Object.entries(d.r.mot || {}).forEach(([k, n]) => { mo[k] = (mo[k] || 0) + n; }); });
+  const via = L.reduce((a, d) => a + d.r.cam.length, 0), MO = Object.entries(mo).sort((a, b) => b[1] - a[1]), mx = MO.length ? MO[0][1] : 1;
+  m.innerHTML = `<section class="caja"><div class="campos"><label class="c">Periodo<select id="ip"><option value="*">Todo el histórico</option>${M.map(k => `<option value="${k}" ${k === im ? 'selected' : ''}>${mesTxt(k)}</option>`).join('')}</select></label></div></section>
+  <div class="kpis">${[[L.length, 'días de despacho'], [t.doc.toLocaleString('es-PE'), 'documentos en ruta'], [pct(t.ent, t.doc), 'entregados'], [pct(t.rep, t.doc), 'reprogramados'], [pct(t.rec, t.doc), 'rechazados'], [via ? (t.doc / via).toFixed(1) : '–', 'documentos por camión']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>
+  ${t.rut ? `<div class="aviso">${t.rut.toLocaleString('es-PE')} documentos (${pct(t.rut, t.doc)}) quedaron "en ruta": nadie anotó cómo terminaron. Por eso el porcentaje de entregados real es algo mayor.</div>` : ''}
+  <div class="dosc"><section class="caja"><h2>Cómo termina cada mes</h2><p class="chico" style="margin-bottom:8px"><i class="pt bE"></i>Entregado &nbsp; <i class="pt bG"></i>Reprogramado &nbsp; <i class="pt bR"></i>Rechazo &nbsp; <i class="pt bU"></i>Sin estado final</p>${M.slice().reverse().map(k => { const l = listos().filter(d => d.f.startsWith(k)), n = S(l, 'doc'); return n ? `<div class="mes"><span>${esc(mk(k + '-01').toLocaleDateString('es-PE', { month: 'short', year: '2-digit' }))}</span><div class="barra" style="height:18px">${[['ent', 'E'], ['rep', 'G'], ['rec', 'R'], ['rut', 'U']].map(([q, c]) => `<i class="b${c}" title="${S(l, q)} documentos, ${pct(S(l, q), n)}" style="width:${S(l, q) / n * 100}%"></i>`).join('')}</div><b class="r">${pct(S(l, 'ent'), n)}</b></div>` : ''; }).join('')}</section>
+  <section class="caja"><h2>Motivos de lo no entregado</h2><p class="chico" style="margin-bottom:8px">Solo cuenta lo que se anotó.</p>${MO.slice(0, 12).map(([k, n]) => `<div class="mes" style="grid-template-columns:190px 1fr 46px"><span>${esc(k.slice(2))} <span class="chico">${k[0] === 'G' ? 'reprog.' : 'rechazo'}</span></span><div class="barra" style="height:14px"><i class="b${k[0]}" style="width:${n / mx * 100}%"></i></div><b class="r">${n}</b></div>`).join('') || '<p class="sub">Sin datos.</p>'}</section></div>
+  <section class="caja"><h2>Por chofer</h2><div class="tw" style="margin-top:10px"><table><thead><tr><th>Chofer</th><th class="r">Salidas</th><th class="r">Documentos</th><th class="r">Por salida</th><th class="r">Entregado</th><th class="r">Reprog.</th><th class="r">Rechazo</th><th class="r">Sin estado</th></tr></thead><tbody>${Object.entries(ch).sort((a, b) => b[1].doc - a[1].doc).map(([k, c]) => `<tr><td><b>${esc(k || 'Sin nombre')}</b></td><td class="r">${c.dias}</td><td class="r">${c.doc}</td><td class="r">${(c.doc / c.dias).toFixed(1)}</td><td class="r">${pct(c.ent, c.doc)}</td><td class="r">${pct(c.rep, c.doc)}</td><td class="r">${pct(c.rec, c.doc)}</td><td class="r">${pct(c.rut, c.doc)}</td></tr>`).join('')}</tbody></table></div></section>`;
+  $('ip').onchange = e => { im = e.target.value; verInd(); };
+}
+
+// ================= Horarios =================
+const HC = [['cliente', 'Cliente'], ['direccion', 'Local (palabras de la dirección)'], ['dias', 'Días que recibe'], ['desde', 'Desde'], ['hasta', 'Hasta'], ['corte_desde', 'No atiende desde'], ['corte_hasta', 'No atiende hasta'], ['espera', 'Espera (min)'], ['nota', 'Nota para el chofer']];
+function verHor() {
+  titulo('Horarios de clientes'); const ed = I.edita, H = I.hor;
+  m.innerHTML = `<div class="aviso inf">Estos horarios ordenan las paradas y avisan cuando un camión llegaría tarde. Vale para todo cliente cuyo nombre contenga lo escrito; con el local vacío, para todos sus locales.</div>
+  <section class="caja"><div class="tw"><table style="min-width:1150px"><thead><tr>${HC.map(h => `<th>${h[1]}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody id="hb"></tbody></table></div>${ed ? '<div class="botones"><button class="btn" id="hn">Agregar horario</button><button class="btn pri" id="hg">Guardar horarios</button><span id="hs" class="chico" aria-live="polite"></span></div>' : ''}</section>`;
+  const fl = h => `<tr>${HC.map(([k, t]) => ed ? `<td style="padding:5px"><input type="text" data-k="${k}" aria-label="${t}" value="${esc(h[k])}" style="min-width:${{ cliente: 170, direccion: 170, dias: 130, nota: 240 }[k] || 72}px"></td>` : `<td>${esc(h[k])}</td>`).join('')}${ed ? '<td style="padding:5px"><button class="btn mini" data-b>Quitar</button></td>' : ''}</tr>`;
+  $('hb').innerHTML = H.map(fl).join(''); if (!ed) return; $('hb').onclick = e => { if (e.target.closest('[data-b]')) e.target.closest('tr').remove(); };
+  $('hn').onclick = () => { $('hb').insertAdjacentHTML('afterbegin', fl({})); $('hb').querySelector('input').focus(); };
+  $('hg').onclick = async e => {
+    const L = [...$('hb').rows].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, i.value.trim()]))).filter(h => h.cliente), mal = L.find(h => ['desde', 'hasta', 'corte_desde', 'corte_hasta'].some(k => h[k] && (!/^\d{1,2}(:[0-5]\d)?$/.test(h[k]) || Dia.hora(h[k]) >= 24)) || h.espera && !/^\d{1,3}$/.test(h.espera));
+    if (mal) { $('hs').textContent = `Revisa ${mal.cliente}: las horas van como 8:00 o 14:30.`; return; } e.target.disabled = true; $('hs').textContent = 'Guardando…'; const r = await api({ a: 'horariosGuardar', filas: L }); e.target.disabled = false; if (r.ok) I.hor = L; $('hs').textContent = r.ok ? 'Guardado.' : r.error;
+  };
+}
+
+// ================= Guía =================
+function verGuia() {
+  titulo('Paso a paso');
+  m.innerHTML = `<section class="caja"><h2>La tarde anterior</h2><ol class="guia"><li><b>Pedidos.</b> Exporta del sistema los reportes de despacho y súbelos juntos, sin modificarlos. Lo que quedó pendiente o reprogramado ya aparece solo.</li><li><b>Camiones.</b> Marca los que salen y corrige chofer, placa o auxiliares. Luego toca "Proponer rutas".</li><li><b>Rutas.</b> Revisa el mapa y los avisos. Puedes pasar una parada a otro camión, cambiar el orden o dejarla pendiente. Se guarda solo.</li><li><b>Enviar.</b> Publica para los choferes e imprime las hojas para la carga de la noche.</li></ol></section>
+  <section class="caja"><h2>El día del despacho</h2><ol class="guia"><li><b>En la mañana,</b> en Enviar, copia la imagen y el texto de la programación y pégalos en el grupo.</li><li><b>Durante el día,</b> en Avance y cierre, marca cada documento según avisen los choferes. En lo que no se entregó, elige el motivo.</li><li><b>Para el avance,</b> copia la imagen y el texto del parte. Llevan la hora y los estados de ese momento.</li><li><b>Al terminar,</b> cambia el parte a "Cierre", envíalo al grupo y toca "Cerrar y archivar".</li></ol></section>
+  <section class="caja"><h2>Para tener en cuenta</h2><ol class="guia"><li>Varias personas pueden marcar el avance a la vez. Si dos cambian las rutas al mismo tiempo, la página avisa y muestra la última versión.</li><li>Un día cerrado se puede reabrir para corregirlo.</li><li>El enlace de esta página es la llave de acceso: no lo compartas en el grupo.</li></ol></section>`;
+}
+
+(async () => {
+  if (!V) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso('Abre esta página con el enlace de despacho.', 'mal'); return; }
+  const r = await api({ a: 'rutasInicio' }); if (!r.ok) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso(r.error, 'mal'); return; }
+  I = r; const a = listos().filter(d => d.e === 'cerrado'); $('pie').textContent = a.length ? `${a.length} días archivados. Último: ${ddmm(a[a.length - 1].f)}.` : 'Aún no hay días archivados.'; if (!I.edita) $('pie').textContent += ' Solo consulta.'; nav(); verDia();
+})();

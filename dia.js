@@ -1,0 +1,168 @@
+/* Lógica del día de despacho: estados, pendientes que se arrastran, horarios de recepción, reparto por tiempo
+   y los partes para el grupo. La usa almacen.html; se prueba con node pruebas/dia.js */
+(function (G) {
+'use strict';
+const R = typeof module !== 'undefined' ? require('./rutas.js') : G.Rutas, N = R.N;
+
+// ---- Estados ----
+const EST = { U: 'En ruta', E: 'Entregado', G: 'Reprogramado', R: 'Rechazo', X: 'Anulado', P: 'Pendiente', M: 'Embalado' };
+const MOTIVOS = { G: ['Horario', 'Cola de proveedores', 'Falta cita', 'Local cerrado', 'No estaba', 'Falta documento', 'No alcanzó el tiempo', 'Dirección errada'], R: ['Sin efectivo', 'No hizo el pedido', 'Ya no lo quiere', 'Mal facturado', 'Pedido repetido', 'Sin espacio', 'Producto vencido o dañado', 'Horario'] };
+/** Estado escrito a mano en el Excel del almacén -> { s, m, a }. a = ya venía reprogramado. */
+function estadoDe(t, enRuta) {
+  const x = N(t), a = /REPR|REPOR/.test(x) || undefined;
+  const m = /HORA/.test(x) ? 'Horario' : /EFECTIV|EFECIV/.test(x) ? 'Sin efectivo' : /CERRAD/.test(x) ? 'Local cerrado' : /DIGIT|FACTURA/.test(x) ? 'Mal facturado' : /ESTABA/.test(x) ? 'No estaba' : /NO PIDIO|NO QUER|NO QUISO/.test(x) ? 'Ya no lo quiere' : /ESPACIO/.test(x) ? 'Sin espacio' : undefined;
+  if (/ENTR\w*GADO|RECOGIDO/.test(x)) return { s: 'E', a };
+  if (/ANULAD/.test(x)) return { s: 'X' };
+  if (/RECHAZ/.test(x)) return { s: 'R', m };
+  if (/^EN RUTA/.test(x)) return { s: 'U', a };
+  if (/PENDI/.test(x) && !enRuta) return { s: /EMBAL/.test(x) ? 'M' : 'P', a };
+  if (a || /NO SE ENTREGO|CERRADO|PENDI/.test(x)) return { s: 'G', m };
+  if (/E[MN]BAL/.test(x)) return { s: 'M' };
+  return { s: enRuta ? 'U' : 'P' };
+}
+const vuelta = t => /SEGUND|^2/i.test(t) ? 2 : /TERCER|^3/i.test(t) ? 3 : 1;
+const docHoja = (f, enRuta) => { const e = estadoDe(f.status, enRuta), o = { c: f.cliente, r: f.dir, v: f.vend, n: f.docs, p: f.pde || '', s: e.s, w: vuelta(f.vuelta) }; if (e.m) o.m = e.m; if (e.a) o.a = 1; return o; };
+const T = t => N(t).replace(/^MINIBAN (?=\w)/, ''), placa = t => String(t).toUpperCase().replace(/^([A-Z0-9]{3})[ -]?(\d{3})$/, '$1 $2');
+/** Hoja del Excel del almacén (Rutas.leerHoja) -> día. */
+const diaDeHoja = (f, h) => ({ f, cam: h.camiones.map(c => ({ ch: T(c.chofer), cel: c.celular, pl: placa(c.placa), aux: c.auxiliar || '', d: c.filas.filter(x => N(x.status) !== 'STATUS' && N(x.dir) !== 'RUTA').map(x => docHoja(x, true)) })).filter(c => c.d.length), pen: h.pendientes.filter(x => N(x.dir) !== 'RUTA').map(x => docHoja(x, false)) });
+
+const clave = d => N(d.n) + '|' + N(d.c), claveR = d => clave(d) + '|' + N(d.r);
+const todos = dia => [...dia.cam.flatMap(c => c.d), ...dia.pen];
+/** Lo que quedó sin entregar. viejo = no figura en el último día, así que quizá ya se resolvió: se ofrece aparte. Un documento en ruta sin estado final solo cuenta si es del último día. */
+function arrastre(dias) {
+  const m = new Map(), D = dias.slice().sort((a, b) => a.f < b.f ? -1 : 1), ult = D.length ? D[D.length - 1].f : '';
+  D.forEach(x => {
+    const hoy = new Map();
+    todos(x).forEach(d => { const k = clave(d), y = hoy.get(k); if (!y || !/[ERX]/.test(y.s)) hoy.set(k, d); });
+    hoy.forEach((d, k) => m.set(k, { ...d, f: x.f }));
+  });
+  return [...m.values()].filter(d => /[GPM]/.test(d.s) || d.s === 'U' && d.f === ult).map(d => {
+    const o = { ...d, de: d.f, a: 1, sf: d.s === 'U', viejo: d.f !== ult }; if (d.s === 'P' || d.s === 'M') { if (!d.a) delete o.a; }
+    o.s = d.s === 'M' ? 'M' : 'P'; delete o.u; delete o.f; delete o.m; delete o.h; return o;
+  });
+}
+/** Junta pedidos sin repetir documento; si ya venía arrastrado, conserva la marca y completa importe. */
+function juntar(A, B) {
+  const m = new Map(), L = [];
+  [...A, ...B].forEach(d => { const k = d.n ? clave(d) : ''; if (k && m.has(k)) { const y = m.get(k); if (!y.i && d.i) y.i = d.i; if (d.k) y.k = 1; if (d.a) y.a = 1; return; } const o = { ...d }; if (k) m.set(k, o); L.push(o); });
+  return L;
+}
+const docSistema = d => { const o = { c: d.cliente, r: d.dir, v: d.vend, n: d.docs, p: d.pde, s: 'P', w: 1 }; if (d.imp) o.i = d.imp; if (d.contado) o.k = 1; return o; };
+
+// ---- Horarios de recepción ----
+const hora = t => { const x = /^\s*(\d{1,2})(?::(\d\d))?/.exec(String(t || '')); return x ? +x[1] + (+x[2] || 0) / 60 : null; };
+const hhmm = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0'); };
+/** Reglas que aplican a un pedido; la más precisa (con dirección) manda. */
+function regla(hor, d) {
+  const c = N(d.c), r = N(d.r), t = (h, x) => N(h).split(' ').filter(String).every(w => (' ' + x + ' ').includes(' ' + w + ' '));
+  const q = hor.filter(h => N(h.cliente) && t(h.cliente, c) && (!N(h.direccion) || t(h.direccion, r))).sort((a, b) => N(b.direccion).length - N(a.direccion).length);
+  if (!q.length) return null;
+  const v = k => { const h = q.find(x => String(x[k] || '').trim()); return h ? h[k] : ''; }, p = q.find(x => hora(x.desde) != null || hora(x.hasta) != null) || {};
+  return { desde: hora(p.desde), hasta: hora(p.hasta), c1: hora(p.corte_desde), c2: hora(p.corte_hasta), dias: N(v('dias')), espera: +v('espera') || 0, nota: q.map(x => x.nota).filter(String).join(' ') };
+}
+const SALIDA = 7.5, VEL = 18, ENTREGA = .5, EXTRA = .25;
+/** Prepara cada parada con su horario y su tiempo de atención. */
+function conHorario(S, hor, fecha) {
+  const w = N(R.DIAS[R.diaSemana(fecha)]);
+  S.forEach(s => {
+    const L = s.docs.map(d => regla(hor, { c: d.cliente, r: d.dir })).filter(Boolean), max = k => L.map(x => x[k]).filter(x => x != null);
+    s.t = ENTREGA + (new Set(s.docs.map(d => N(d.cliente))).size - 1) * EXTRA + Math.max(0, ...L.map(x => x.espera)) / 60;
+    const a = max('desde'), b = max('hasta'), p = L.find(x => x.c1 != null && x.c2 != null);
+    s.desde = a.length ? Math.max(...a) : null; s.hasta = b.length ? Math.min(...b) : null; s.c1 = p ? p.c1 : null; s.c2 = p ? p.c2 : null;
+    s.diaNo = L.some(x => x.dias && !x.dias.split(' ').includes(w)); s.nota = [...new Set(L.map(x => x.nota).filter(Boolean))].join(' ');
+  });
+  return S;
+}
+/** Horas estimadas de una ruta: llegada a cada parada, regreso y minutos fuera de horario. */
+function simular(ruta) {
+  let h = SALIDA, p = R.ALMACEN, tarde = 0; const eta = [];
+  ruta.forEach(s => {
+    h += R.dist(p, s.p) / VEL; p = s.p; const llega = h;
+    if (s.desde != null && h < s.desde) h = s.desde;
+    if (s.c1 != null && h >= s.c1 && h < s.c2) h = s.c2;
+    const f = s.hasta != null && h > s.hasta ? h - s.hasta : 0; tarde += f;
+    eta.push({ llega, atiende: h, tarde: f > 0 }); h += s.t == null ? ENTREGA : s.t;
+  });
+  return { eta, fin: ruta.length ? h + R.dist(p, R.ALMACEN) / VEL : SALIDA, tarde };
+}
+/** km + castigo por jornada larga (empareja camiones), por llegar fuera de horario o volver después de las 17:00. */
+const costo = r => { if (!r.length) return 0; const x = simular(r); return R.km(r) + x.tarde * 30 + (x.tarde ? 15 : 0) + Math.max(0, x.fin - 17) * 40 + (x.fin - SALIDA) ** 2; };
+function mejorLugar(r, x) { let b = null; for (let k = 0; k <= r.length; k++) { const q = r.slice(); q.splice(k, 0, x); const c = costo(q); if (!b || c < b.c) b = { c, r: q }; } return b; }
+/** Mejor orden considerando horarios. */
+function ordenar(r) {
+  let a = R.ordenar(r), c = costo(a), m = a.length > 1;
+  const inv = a.slice().reverse(); if (m && costo(inv) < c) { a = inv; c = costo(inv); }
+  while (m) {
+    m = false;
+    for (const x of a.slice()) { const b = mejorLugar(a.filter(y => y !== x), x); if (b.c < c - 1e-6) { a = b.r; c = b.c; m = true; } }
+    for (let i = 0; i < a.length - 1; i++) for (let j = i + 1; j < a.length; j++) { const q = a.slice(0, i).concat(a.slice(i, j + 1).reverse(), a.slice(j + 1)), d = costo(q); if (d < c - 1e-6) { a = q; c = d; m = true; } }
+  }
+  return a;
+}
+/** Reparte entre camiones equilibrando km, horarios y hora de regreso. */
+function proponer(S, topes) {
+  const x = R.armar(S, topes); let L = x.rutas.map(ordenar), C = L.map(costo), m = true, v = 0;
+  while (m && v++ < 40) {
+    m = false;
+    for (const s of L.flat()) {
+      const a = L.findIndex(r => r.includes(s)), A = ordenar(L[a].filter(y => y !== s)), ca = costo(A); let mejor = null;
+      for (let b = 0; b < L.length; b++) {
+        if (b === a) continue;
+        if (L[b].length < topes[b]) { const q = mejorLugar(L[b], s), g = C[a] + C[b] - ca - q.c; if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A, B: q.r }; }
+        for (const y of L[b]) { const p = mejorLugar(A, y), q = mejorLugar(L[b].filter(z => z !== y), s), g = C[a] + C[b] - p.c - q.c; if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A: p.r, B: q.r }; }
+      }
+      if (mejor) { L[a] = ordenar(mejor.A); L[mejor.b] = ordenar(mejor.B); C[a] = costo(L[a]); C[mejor.b] = costo(L[mejor.b]); m = true; }
+    }
+  }
+  return { rutas: L, fuera: x.fuera };
+}
+
+// ---- Partes para el grupo ----
+const etiqueta = d => ({ U: d.a ? 'EN RUTA / REPROG' : 'EN RUTA', E: d.a ? 'ENTREGADO / REPROG' : 'ENTREGADO', G: 'REPROGRAMACION', R: 'RECHAZO', X: 'ANULADO', P: d.a ? 'PENDIENTE / REPROG' : 'PENDIENTE', M: 'EMBALADO' }[d.s]) + (d.m && /[GR]/.test(d.s) ? ' - ' + d.m.toUpperCase() : '');
+const VUELTAS = ['', 'PRIMERA', 'SEGUNDA', 'TERCERA'];
+const corta = r => String(r).replace(/\s*,\s*LIMA\s*,\s*LIMA\s*$/i, '');
+function cuenta(L) { const o = { t: L.length }; Object.keys(EST).forEach(k => { o[k] = L.filter(d => d.s === k).length; }); return o; }
+const plural = (n, a, b) => n + ' ' + (n === 1 ? a : b);
+/** Texto que acompaña las imágenes. tipo: 'inicio', 'avance' o 'final'. */
+function texto(dia, tipo, fechaLarga, hor) {
+  const L = dia.cam.flatMap(c => c.d), t = cuenta(L), no = L.filter(d => /[GR]/.test(d.s)), cam = dia.cam.filter(c => c.d.length);
+  const det = no.length ? ['', '*No entregados:*', ...no.map(d => `• ${d.c} (doc. ${d.n || 's/n'}): ${EST[d.s].toLowerCase()}${d.m ? ', ' + d.m.toLowerCase() : ''}`)] : [];
+  const pen = dia.pen.length ? ['', `*Pendientes por despachar:* ${dia.pen.length}`, ...dia.pen.map(d => `• ${d.c} (doc. ${d.n || 's/n'})${d.s === 'M' ? ': embalado' : ''}`)] : [];
+  if (tipo === 'inicio') return ['BUENOS DÍAS, ADJUNTO LA PROGRAMACIÓN DE HOY', `*${fechaLarga}*`, `${plural(cam.length, 'camión', 'camiones')}, ${plural(L.length, 'documento', 'documentos')}`, '', ...cam.map(c => `• ${c.ch} (${c.pl || 'sin placa'}): ${plural(c.d.length, 'documento', 'documentos')}`), ...pen].join('\n');
+  const cab = tipo === 'final' ? 'BUENAS TARDES, ADJUNTO EL CIERRE DE RUTAS' : 'BUENAS TARDES, ADJUNTO EL AVANCE';
+  return [cab, `*${fechaLarga}${tipo === 'avance' ? ', ' + hor : ''}*`, `Entregados: ${t.E} de ${t.t}`, t.U ? `En ruta: ${t.U}` : null, t.G ? `Reprogramados: ${t.G}` : null, t.R ? `Rechazos: ${t.R}` : null, t.X ? `Anulados: ${t.X}` : null, '',
+    ...cam.map(c => { const q = cuenta(c.d); return `• ${c.ch} (${c.pl || 'sin placa'}): ${q.E} de ${q.t}${q.U ? ', ' + q.U + ' en ruta' : ''}`; }), ...det, ...(tipo === 'final' ? pen : [])].filter(x => x !== null).join('\n');
+}
+
+const TINTA = { E: ['#c6efce', '#0b6b1e'], U: ['#ddebf7', '#1f5fa8'], G: ['#ffeb9c', '#7a5200'], R: ['#ffc7ce', '#9c0006'], X: ['#e3e3e3', '#444444'], P: ['#fff2cc', '#7a5200'], M: ['#e2dcf3', '#4b3a86'] };
+/** Dibuja un cuadro como los del almacén. sello = fecha y hora que va en la cabecera. */
+function lienzo(bloques, sello) {
+  const E = 2, W = [300, 500, 270, 250, 74, 96, 96], T = W.reduce((a, b) => a + b, 0), F = 26, sep = 18, c = document.createElement('canvas');
+  const alto = b => (b.pen ? 34 : 52) + 26 + b.d.length * F; c.width = T * E; c.height = (bloques.reduce((a, b) => a + alto(b) + sep, 0) - sep) * E;
+  const x = c.getContext('2d'); x.scale(E, E); x.fillStyle = '#fff'; x.fillRect(0, 0, T, c.height); x.textBaseline = 'middle'; let y = 0;
+  const caja = (t, X, Y, w, h, fondo, tinta, fuente, izq) => {
+    x.fillStyle = fondo; x.fillRect(X, Y, w, h); x.strokeStyle = '#8ea9c9'; x.lineWidth = 1; x.strokeRect(X + .5, Y + .5, w, h); if (!t) return;
+    x.fillStyle = tinta; x.font = fuente; let s = String(t); while (s.length > 1 && x.measureText(s).width > w - 10) s = s.slice(0, s.endsWith('…') ? -2 : -1) + '…';
+    x.textAlign = izq ? 'left' : 'center'; x.fillText(s, izq ? X + 5 : X + w / 2, Y + h / 2 + 1);
+  };
+  const G1 = 'bold italic 14px Calibri, Arial, sans-serif', G2 = 'bold 13px Calibri, Arial, sans-serif', X = i => W.slice(0, i).reduce((a, b) => a + b, 0);
+  bloques.forEach(b => {
+    if (b.pen) { caja('PENDIENTES ' + sello, 0, y, T, 34, '#00b0f0', '#fff', G1); y += 34; }
+    else {
+      const au = (b.aux || '').split(' / ').filter(Boolean), z = '#2f5597';
+      caja(sello, 0, y, W[0], 52, z, '#fff', G1); caja('DESPACHO SAGA CORP / SAGA DIS', X(1), y, W[1], 52, z, '#fff', G1); caja('CHOFER: ' + b.ch + (b.cel ? ' ' + b.cel.replace(/(\d{3})(?=\d)/g, '$1 ') : ''), X(2), y, W[2], 52, z, '#fff', G1);
+      caja('AUXILIAR: ' + (au[0] || '-'), X(3), y, W[3] + W[4] + W[5], 26, z, '#fff', G1); caja(au.length > 1 ? 'AUXILIAR: ' + au.slice(1).join(' / ') : '', X(3), y + 26, W[3] + W[4] + W[5], 26, z, '#fff', G1); caja(b.pl, X(6), y, W[6], 52, z, '#fff', G1); y += 52;
+    }
+    ['CLIENTES', 'RUTA', 'VENDEDOR', 'STATUS', 'PDE', '# DOC', 'VUELTAS'].forEach((t, i) => caja(t, X(i), y, W[i], 26, '#fff', '#1f3864', G1)); y += 26;
+    b.d.forEach((d, i) => {
+      const f = i % 2 ? '#fff' : '#d9e1f2', q = TINTA[d.s];
+      caja(d.c, 0, y, W[0], F, f, '#111', G2, 1); caja(corta(d.r), X(1), y, W[1], F, f, '#111', G2, 1); caja(d.v, X(2), y, W[2], F, f, '#111', G2, 1);
+      caja(etiqueta(d), X(3), y, W[3], F, q[0], q[1], G2); caja(d.p, X(4), y, W[4], F, f, '#1f3864', G2); caja(d.n, X(5), y, W[5], F, f, '#111', G2); caja(b.pen ? '' : VUELTAS[d.w || 1], X(6), y, W[6], F, '#ddebf7', '#1f3864', G2); y += F;
+    }); y += sep;
+  });
+  return c;
+}
+
+const api = { EST, MOTIVOS, estadoDe, diaDeHoja, todos, clave, claveR, arrastre, juntar, docSistema, hora, hhmm, regla, conHorario, simular, costo, ordenar, proponer, etiqueta, corta, cuenta, texto, lienzo, VUELTAS };
+if (typeof module !== 'undefined') module.exports = api; else G.Dia = api;
+})(this);

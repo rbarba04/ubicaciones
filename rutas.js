@@ -6,6 +6,13 @@ const T = v => v == null ? '' : String(v).replace(/\s+/g, ' ').trim();
 const N = s => T(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 const esProv = d => !/LIMA\s*,\s*LIMA\s*$|CALLAO\s*$/i.test(d);
 
+/** Hasta julio de 2026 el camión iba en una sola celda: "DESPACHO ... AL 14-01-2026 / CHOFER: JUAN - BDO849 - 961 839 361 AUXILIAR: X". */
+function cabeceraVieja(t) {
+  const x = /\bAL\s+[\d\/.\-]+\s*[\/\-]?\s*(.+)$/i.exec(t || ''); if (!x) return null;
+  const [a, ...b] = x[1].split(/\/?\s*AUXILIAR(?:ES)?\s*:?\s*/i), q = a.replace(/^CHOFER\s*:?\s*/i, ''), pl = /\b[A-Z]{3}[ -]?\d{3}\b(?!\s*\d{3})/i.exec(q), r = pl ? q.replace(pl[0], ' ') : q;
+  return { chofer: ((/^[^\d\-–\/]+/.exec(r) || [''])[0]).trim().toUpperCase(), celular: (/9(?:\s*\d){8}/.exec(r) || [''])[0].replace(/\D/g, ''), placa: pl ? pl[0].toUpperCase() : '', aux: b.map(v => v.trim()).filter(Boolean).join(' / ') };
+}
+
 /** Hoja del almacén: un bloque por camión, desde "CHOFER:" hasta "PENDIENTES". */
 function leerHoja(filas) {
   const cam = [], pendientes = []; let c = null, enPend = false, cols = [];
@@ -14,12 +21,13 @@ function leerHoja(filas) {
     if (ch || x.some(v => /DESPACHO SAGA/i.test(v))) {
       enPend = false; const t = (ch || '').replace(/^CHOFER\s*:\s*/i, '');
       c = { chofer: t.replace(/[\d\-–\s]+$/, '').trim(), celular: (t.match(/\d/g) || []).join('').slice(-9), placa: x.find(v => /^[A-Z0-9]{3}[ -]?\d{3}$/i.test(v)) || '', aux: [], paradas: [], filas: [] };
+      if (!ch) { const v = cabeceraVieja(x.find(q => /DESPACHO SAGA/i.test(q))); if (v) { c.chofer = v.chofer; c.celular = v.celular; c.placa = c.placa || v.placa; if (v.aux) c.aux.push(v.aux); } }
       cam.push(c);
     }
     const a = x.find(v => /^AUXILIAR\s*:/i.test(v)); if (a && c) c.aux.push(a.replace(/^AUXILIAR\s*:\s*/i, ''));
     if (ch || a) continue;
     if (/^PENDIENTE/i.test(x[0])) { enPend = true; c = null; continue; }
-    if (/^CLIENTES?$/i.test(x[0])) { cols = x.map(v => v.toUpperCase()); continue; }
+    if (/^CLIENTES?$/i.test(x[0]) || /^RUTA$/i.test(x[1])) { cols = x.map(v => v.toUpperCase()); continue; }
     if (!x[0] || !x[1] || /DESPACHO SAGA/i.test(x.join(' '))) continue;
     const g = (...n) => { const i = cols.findIndex(v => n.includes(v)); return i < 0 ? '' : x[i] || ''; };
     const s = { cliente: x[0], dir: x[1], vend: g('VENDEDOR'), status: g('STATUS', 'ESTATUS'), docs: g('# DOC'), vuelta: g('VUELTAS').toUpperCase() }, fila = { ...s, pde: g('PDE') };
@@ -40,7 +48,7 @@ function leerSistema(filas) {
   const g = (f, k) => i(k) < 0 ? '' : T(f[i(k)]);
   // "LI" = ya liquidado: no se vuelve a despachar.
   return filas.slice(1).filter(f => g(f, 'razsoc') && g(f, 'diretg') && g(f, 'estdsp') !== 'LI')
-    .map(f => ({ cliente: g(f, 'razsoc'), dir: g(f, 'diretg'), vend: g(f, 'nomvnd'), docs: g(f, 'numsun'), pde: g(f, 'nrodsp').replace(/^0+/, ''), status: '' }));
+    .map(f => ({ cliente: g(f, 'razsoc'), dir: g(f, 'diretg'), vend: g(f, 'nomvnd'), docs: g(f, 'numsun'), pde: g(f, 'nrodsp').replace(/^0+/, ''), status: '', imp: parseFloat(g(f, 'pretot').replace(/,/g, '')) || 0, contado: /^CONTADO/i.test(g(f, 'dester')) }));
 }
 
 // ---- Cuadro "RUTA AB - MULTIMARCA DESPACHO" (lunes a sábado) ----
@@ -150,6 +158,6 @@ function armar(paradas, topes) {
 }
 const desvio = (R, s) => km(R) - km(R.filter(x => x !== s));
 
-const api = { T, N, esProv, leerHoja, fechaHoja, leerSistema, distrito, diasDe, diaSemana, DIAS, ALMACEN, agrupar, ordenar, insertar, armar, desvio, km };
+const api = { T, N, esProv, leerHoja, fechaHoja, leerSistema, distrito, diasDe, diaSemana, DIAS, ALMACEN, agrupar, ordenar, insertar, armar, desvio, km, dist };
 if (typeof module !== 'undefined') module.exports = api; else G.Rutas = api;
 })(this);
