@@ -50,6 +50,8 @@ const NEGRO = [D('LOS OLIVOS,SAN JUAN DE LURIGANCHO,SAN MARTIN DE PORRES,INDEPEN
 const ROJO = [D('INDEPENDENCIA,VENTANILLA,COMAS,CARABAYLLO,PUENTE PIEDRA'), D('SANTA ANITA,ATE,LURIGANCHO,PACHACAMAC'), D('VILLA EL SALVADOR,VILLA MARIA DEL TRIUNFO'),
   D('SAN JUAN DE MIRAFLORES,LIMA,RIMAC,CHORRILLOS,BARRANCO'), D('SAN JUAN DE LURIGANCHO,LA VICTORIA,EL AGUSTINO,LINCE,MAGDALENA DEL MAR'), D('CALLAO,LOS OLIVOS,SAN MARTIN DE PORRES,LURIN,MALA')];
 const VEND_ROJO = /EGOAVIL|ALMEYDA|ITURRIZAGA|^OSCAR .*PAREDES/;
+// Se acomoda a cualquier ruta: le valen los días de los dos cuadros.
+const VEND_AMBOS = /^RAFAEL .*RAMIREZ/;
 const ALIAS = { 'CERCADO DE LIMA': 'LIMA', 'LURIGANCHO CHOSICA': 'LURIGANCHO', CHOSICA: 'LURIGANCHO', SURCO: 'SANTIAGO DE SURCO', MAGDALENA: 'MAGDALENA DEL MAR' };
 // Distritos que no figuran en el cuadro: van con el vecino.
 const VECINO = { BELLAVISTA: 'CALLAO', 'LA PERLA': 'CALLAO', 'LA PUNTA': 'CALLAO', 'CARMEN DE LA LEGUA REYNOSO': 'CALLAO', 'MI PERU': 'VENTANILLA', 'SANTA ROSA': 'VENTANILLA', ANCON: 'VENTANILLA', 'PUNTA HERMOSA': 'LURIN', 'PUNTA NEGRA': 'LURIN', 'SAN BARTOLO': 'LURIN', CIENEGUILLA: 'PACHACAMAC', CHACLACAYO: 'LURIGANCHO' };
@@ -58,6 +60,7 @@ const distrito = dir => { const x = N(dir.split(/ ?- /).pop().split(',')[0]); re
 /** Días (0 = lunes) en que toca ese distrito para ese vendedor; el otro color solo si el suyo no lo tiene. */
 function diasDe(dist, vend) {
   const d = VECINO[dist] || dist, en = q => q.map((l, i) => l.includes(d) ? i : -1).filter(i => i >= 0), r = VEND_ROJO.test(N(vend)), a = en(r ? ROJO : NEGRO);
+  if (VEND_AMBOS.test(N(vend))) return [...new Set([...a, ...en(ROJO)])].sort();
   return a.length ? a : en(r ? NEGRO : ROJO);
 }
 const diaSemana = f => { const [a, b, c] = f.split('-').map(Number); return (new Date(Date.UTC(a, b - 1, c)).getUTCDay() + 6) % 7; };
