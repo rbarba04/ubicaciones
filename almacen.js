@@ -21,15 +21,15 @@ const aviso = (t, k) => { $('msj').innerHTML = t ? `<div class="aviso ${k || ''}
 const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
 const filasDe = w => XLSX.utils.sheet_to_json(w, { header: 1, raw: false, defval: '' });
 
-let I = null, vista = 'dia', F = '', D = null, prev = [], cams = [], pen = [], paso = 1, tipo = 'avance', guardando = false, sucio = false, espera = 0, carga = 0, mapaL = null, solo = false, abierto = null, turnoG = Promise.resolve();
+let I = null, vista = 'dia', F = '', D = null, prev = [], cams = [], pen = [], paso = 1, tipo = 'avance', guardando = false, sucio = false, espera = 0, carga = 0, mapaL = null, solo = false, fr = { ch: '', vd: '' }, abierto = null, turnoG = Promise.resolve();
 const geo = new Map(); let zonas = {};
 
-const SEC = [['dia', 'Despacho del día'], ['hist', 'Histórico'], ['ind', 'Indicadores'], ['hor', 'Horarios de clientes'], ['guia', 'Paso a paso']];
+const SEC = [['dia', 'Despacho del día'], ['hist', 'Histórico'], ['ind', 'Indicadores'], ['eq', 'Choferes y camiones'], ['hor', 'Horarios de clientes'], ['guia', 'Paso a paso']];
 function nav() {
   $('nav').innerHTML = SEC.map(([k, t]) => `<button data-s="${k}" ${k === vista ? 'aria-current="page"' : ''}>${t}</button>`).join('');
   $('nav').querySelectorAll('button').forEach(b => b.onclick = () => ir(b.dataset.s));
 }
-async function ir(v) { await terminar(); vista = v; aviso(''); nav(); $('acc').innerHTML = ''; quitarMapa(); ({ dia: verDia, hist: verHist, ind: verInd, hor: verHor, guia: verGuia })[v](); scrollTo(0, 0); }
+async function ir(v) { await terminar(); vista = v; aviso(''); nav(); $('acc').innerHTML = ''; quitarMapa(); ({ dia: verDia, hist: verHist, ind: verInd, eq: verEq, hor: verHor, guia: verGuia })[v](); scrollTo(0, 0); }
 function quitarMapa() { if (mapaL) { mapaL.remove(); mapaL = null; } }
 const titulo = t => { $('tit').textContent = t; };
 
@@ -41,7 +41,7 @@ const marcados = () => enCam().some(d => d.s !== 'U');
 function tomar(dia) { // el día que devuelve el servidor manda
   D = dia; const ant = new Map(cams.map(c => [c.ch, c]));
   if (!dia) return;
-  const act = dia.cam.map(c => { const y = ant.get(c.ch) || {}; ant.delete(c.ch); return { va: true, tope: y.tope || '', ch: c.ch, cel: c.cel, pl: c.pl, aux: c.aux, d: c.d }; });
+  const act = dia.cam.map(c => { const y = ant.get(c.ch) || {}; ant.delete(c.ch); return { va: true, ch: c.ch, cel: c.cel, pl: c.pl, aux: c.aux, d: c.d }; });
   cams = [...act, ...[...ant.values()].map(c => ({ ...c, d: [] }))]; pen = dia.pen;
   indice(dia);
 }
@@ -54,12 +54,9 @@ async function abrirDia(f, p) {
   await terminar(); F = f; const yo = ++carga; quitarMapa(); cabDia(); m.innerHTML = '<p class="sub">Cargando el día…</p>';
   const [a, b] = await Promise.all([api({ a: 'rutaDia', fecha: f }), api({ a: 'rutaPrevios', fecha: f })]); if (yo !== carga || vista !== 'dia') return;
   if (!a.ok || !b.ok) { aviso((a.ok ? b : a).error, 'mal'); m.innerHTML = '<button class="btn" id="re">Reintentar</button>'; $('re').onclick = () => { aviso(''); abrirDia(f, p); }; return; }
-  prev = b.dias; cams = []; const ult = prev.length ? prev[prev.length - 1] : null, por = new Map();
-  prev.forEach(x => x.cam.forEach(c => { if (c.ch) por.set(c.ch, { va: false, tope: '', ch: c.ch, cel: c.cel, pl: c.pl, aux: c.aux, d: [] }); }));
-  I.choferes.forEach(c => { if (!por.has(c.chofer)) por.set(c.chofer, { va: false, tope: '', ch: c.chofer, cel: c.cel, pl: '', aux: '', d: [] }); });
-  if (ult) ult.cam.forEach(c => { if (por.has(c.ch)) por.get(c.ch).va = true; });
-  cams = [...por.values()].sort((x, y) => y.va - x.va); pen = Dia.arrastre(prev).filter(d => !d.viejo);
-  D = null; if (a.dia) { cams.forEach(c => { c.va = false; }); tomar(a.dia); }
+  prev = b.dias; fr = { ch: '', vd: '' }; const ult = prev.length ? prev[prev.length - 1] : null;
+  cams = ult ? ult.cam.map(c => ({ va: true, ch: c.ch, cel: celDe('CHOFER', c.ch) || c.cel, pl: c.pl, aux: auxTxt(auxDe(c.aux)), d: [] })) : []; pen = Dia.arrastre(prev).filter(d => !d.viejo);
+  D = null; if (a.dia) { cams = []; tomar(a.dia); }
   else { try { const g = JSON.parse(sessionStorage.getItem(COPIA) || 'null'); if (g && g.f === f) pen = Dia.juntar(pen, g.pen); } catch (e) { /* sin copia */ } }
   paso = p || (!D ? 1 : D.e === 'borrador' ? 3 : 5); if (!I.edita && paso < 5) paso = D ? 3 : 1;
   tipo = D && D.e === 'cerrado' ? 'final' : 'avance'; pinta();
@@ -142,19 +139,43 @@ async function leer(fs) {
 
 // ---- Paso 2: camiones ----
 function paso2() {
-  const ed = edita(), bl = marcados();
-  $('z').innerHTML = `<section class="caja"><h2>¿Qué camiones salen?</h2><p class="sub">Marca los que salen y corrige lo que cambió. "Máx." limita las paradas de un camión; vacío deja que la página reparta según el tiempo.</p>
-  <div class="cam cabe"><span></span><span>Chofer</span><span>Placa</span><span>Celular</span><span>Auxiliares (separados con /)</span><span>Máx.</span></div>
-  ${cams.map((c, i) => `<div class="cam" data-i="${i}"><input type="checkbox" data-k="va" ${c.va ? 'checked' : ''} ${ed ? '' : 'disabled'} aria-label="Sale ${esc(c.ch || 'este camión')}">${[['ch', 'Chofer', 'text', ''], ['pl', 'Placa', 'text', ''], ['cel', 'Celular', 'tel', 'an'], ['aux', 'Auxiliares', 'text', 'an']].map(([k, t, y, z]) => `<input type="${y}" class="${z}" data-k="${k}" placeholder="${t}" aria-label="${t}" value="${esc(c[k])}" ${ed ? '' : 'disabled'}>`).join('')}<input type="number" class="an" min="1" max="60" data-k="tope" placeholder="Máx." aria-label="Máximo de paradas" value="${esc(c.tope)}" ${ed ? '' : 'disabled'}></div>`).join('')}
-  ${bl ? '<div class="aviso" style="margin-top:12px">Ya hay entregas marcadas: las rutas no se pueden volver a proponer. Mueve los pedidos a mano en Rutas.</div>' : enCam().length ? '<div class="aviso" style="margin-top:12px">Este día ya tiene rutas. Si las propones otra vez, se reemplazan.</div>' : ''}
+  const ed = edita(), bl = marcados(), dup = (L, t) => [...new Set(L.filter((x, i) => x && L.indexOf(x) !== i))].map(x => `${t} ${x} está en más de un camión.`);
+  // Lista desplegable: los activos, más el valor actual aunque ya no esté en la base.
+  const lista = (t, v, k, et) => { const N = equipo(t); return `<select data-f="${k}" aria-label="${et}" ${ed ? '' : 'disabled'}><option value="">${et === 'Auxiliar' ? 'Sin auxiliar' : 'Elegir'}</option>${v && !N.includes(v) ? `<option selected>${esc(v)}</option>` : ''}${N.map(n => `<option ${n === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}${ed ? '<option value="+">Agregar a la lista…</option>' : ''}</select>`; };
+  const tel = c => `<span class="tel">${c ? esc(c.replace(/(\d{3})(?=\d)/g, '$1 ')) : 'Sin celular'}</span>`;
+  $('z').innerHTML = `<section class="caja"><h2>¿Qué camiones salen?</h2><p class="sub">Elige chofer, camión y auxiliares. El celular aparece solo. Las listas se cambian en "Choferes y camiones".</p>
+  ${cams.map((c, i) => { const A = auxDe(c.aux), n = ed ? Math.min(4, Math.max(2, A.length + 1)) : A.length; return `<div class="cam" data-i="${i}"><b class="nc">${i + 1}</b><label class="c">Chofer${lista('CHOFER', c.ch, 'ch', 'Chofer')}${c.ch ? tel(c.cel) : ''}</label><label class="c">Camión${lista('CAMION', c.pl, 'pl', 'Camión')}</label>${Array.from({ length: n }, (_, q) => `<label class="c">Auxiliar ${q + 1}${lista('AUXILIAR', (A[q] || {}).n || '', 'a' + q, 'Auxiliar')}${A[q] ? tel(A[q].c) : ''}</label>`).join('')}${ed ? `<button class="btn mini" data-qc="${i}" aria-label="Quitar camión ${i + 1}">Quitar</button>` : ''}</div>`; }).join('')}
+  ${[...dup(cams.map(c => c.ch), 'Chofer'), ...dup(cams.map(c => c.pl), 'Camión'), ...dup(cams.flatMap(c => auxDe(c.aux).map(a => a.n)), 'Auxiliar')].map(t => `<div class="aviso" style="margin-top:8px">${esc(t)}</div>`).join('')}
+  ${bl ? '<div class="aviso" style="margin-top:12px">Ya hay entregas marcadas: las rutas no se pueden volver a proponer. Mueve los pedidos a mano en Rutas.</div>' : enCam().length ? '<div class="aviso" style="margin-top:12px">Este día ya tiene rutas. Cambiar chofer, camión o auxiliar no las modifica. Si las propones otra vez, se reemplazan.</div>' : ''}
   ${ed ? `<div class="botones"><button class="btn" id="mas">Agregar camión</button><button class="btn pri" id="pr" ${bl ? 'disabled' : ''}>${enCam().length ? 'Volver a proponer rutas' : 'Proponer rutas'}</button>${enCam().length ? '<button class="btn" id="sg">Ir a Rutas</button>' : ''}</div><div id="ep" aria-live="polite"></div>` : ''}</section>`;
-  $('z').querySelectorAll('.cam[data-i] input').forEach(x => x.onchange = () => {
-    const c = cams[x.closest('.cam').dataset.i], k = x.dataset.k; c[k] = k === 'va' ? x.checked : k === 'tope' ? Math.max(0, parseInt(x.value, 10) || 0) || '' : k === 'cel' ? x.value.replace(/\D/g, '') : x.value.trim().toUpperCase();
-    if (k === 'va' && !x.checked && c.d.length) { if (c.d.some(d => d.s !== 'U')) { c.va = true; x.checked = true; return aviso('Ese camión ya tiene entregas marcadas.', 'mal'); } c.d.forEach(d => { d.s = 'P'; }); pen = pen.concat(c.d); c.d = []; aviso('Los pedidos de ese camión pasaron a pendientes.'); cambio(); pinta(); }
-    else if (D && c.d.length && k !== 'tope') cambio();
+  const y0 = () => { const y = scrollY; pinta(); scrollTo(0, y); };
+  $('z').querySelectorAll('[data-f]').forEach(x => x.onchange = async () => {
+    const c = cams[x.closest('.cam').dataset.i], k = x.dataset.f, t = k === 'ch' ? 'CHOFER' : k === 'pl' ? 'CAMION' : 'AUXILIAR'; let v = x.value;
+    if (v === '+') { v = await nuevoEq(t); if (!v) return y0(); }
+    if (k === 'ch') { c.ch = v; c.cel = celDe('CHOFER', v); } else if (k === 'pl') c.pl = v;
+    else { const A = auxDe(c.aux), q = +k.slice(1); if (v) A[q] = { n: v, c: celDe('AUXILIAR', v) }; else A.splice(q, 1); c.aux = auxTxt(A.filter(Boolean)); }
+    if (D && c.d.length) cambio(); y0();
   });
-  if ($('mas')) $('mas').onclick = () => { cams.push({ va: true, ch: '', cel: '', pl: '', aux: '', tope: '', d: [] }); pinta(); const q = $('z').querySelectorAll('[data-k=ch]'); q[q.length - 1].focus(); };
+  $('z').querySelectorAll('[data-qc]').forEach(b => b.onclick = () => {
+    const i = +b.dataset.qc, c = cams[i]; if (c.d.some(d => d.s !== 'U')) return aviso('Ese camión ya tiene entregas marcadas.', 'mal');
+    if (c.d.length && !confirm(`¿Quitar el camión de ${c.ch || 'este chofer'}? Sus pedidos pasan a pendientes.`)) return;
+    c.d.forEach(d => { d.s = 'P'; }); pen = pen.concat(c.d); const h = c.d.length; cams.splice(i, 1); if (h) { aviso('Los pedidos de ese camión pasaron a pendientes.'); cambio(); } y0();
+  });
+  if ($('mas')) $('mas').onclick = () => { cams.push({ va: true, ch: '', cel: '', pl: '', aux: '', d: [] }); pinta(); const q = $('z').querySelectorAll('[data-f=ch]'); q[q.length - 1].focus(); };
   if ($('pr')) $('pr').onclick = proponer; if ($('sg')) $('sg').onclick = () => irPaso(3);
+}
+// ---- Base de choferes, camiones y auxiliares ----
+const equipo = t => I.equipo.filter(x => x.t === t && x.a).map(x => x.n).sort((a, b) => a.localeCompare(b, 'es'));
+const celDe = (t, n) => (I.equipo.find(x => x.t === t && x.n === n) || {}).c || '';
+/** "ALBERT - 935143101 / SANTIAGO" <-> [{ n, c }] */
+const auxDe = t => String(t || '').split('/').map(x => ({ n: x.replace(/[\d\-–:]+/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase(), c: ((x.match(/\d/g) || []).join('').match(/9\d{8}/) || [''])[0] })).filter(x => x.n).map(x => ({ n: x.n, c: x.c || celDe('AUXILIAR', x.n) }));
+const auxTxt = A => A.map(a => a.n + (a.c ? ' - ' + a.c : '')).join(' / ');
+async function nuevoEq(t) {
+  const n = (prompt({ CHOFER: 'Nombre del chofer:', CAMION: 'Placa del camión, por ejemplo CBP 712:', AUXILIAR: 'Nombre del auxiliar:' }[t]) || '').replace(/\//g, ' ').trim().toUpperCase(); if (!n) return '';
+  const c = t === 'CAMION' ? '' : (prompt('Celular de ' + n + ' (9 dígitos; puede quedar vacío):') || '').replace(/\D/g, '');
+  if (c && !/^9\d{8}$/.test(c)) { aviso('El celular debe tener 9 dígitos y empezar con 9. No se agregó.', 'mal'); return ''; }
+  const r = await api({ a: 'equipoGuardar', uno: { t, n, c, a: true } }); if (!r.ok) { aviso(r.error, 'mal'); return ''; } I.equipo = r.equipo;
+  return t === 'CAMION' ? n.replace(/^([A-Z0-9]{3})[ -]?(\d{3})$/, '$1 $2') : n;
 }
 /** Busca las coordenadas que falten. */
 async function ubicar(L) {
@@ -174,22 +195,25 @@ async function proponer() {
   $('pr').disabled = true; e.innerHTML = '<p class="sub" style="margin-top:12px">Buscando las ubicaciones y armando las rutas…</p>';
   if (!await ubicar(todosP())) { $('pr').disabled = false; e.innerHTML = ''; return; } await new Promise(r => setTimeout(r, 30));
   const L = todosP().filter(d => d.s !== 'M' && d.s !== 'X' && d.s !== 'E'), re = todosP().filter(d => !L.includes(d)), S = paradas(L); if (!S.length) { $('pr').disabled = false; return mal('No hay pedidos para repartir.'); }
-  const x = Dia.proponer(S, K.map(c => c.tope || Math.ceil(S.length / K.length) + 3)); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
+  const x = Dia.proponer(S, K.map(() => Math.ceil(S.length / K.length) + 3)); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
   sucio = true; if (await guardar()) { paso = 3; aviso(''); pinta(); scrollTo(0, 0); } else pinta();
 }
 
 // ---- Paso 3: rutas ----
 async function paso3() {
   $('z').innerHTML = '<p class="sub">Preparando el mapa…</p>'; const yo = carga; if (!await ubicar(todosP())) { $('z').innerHTML = ''; return; } if (yo !== carga || paso !== 3 || vista !== 'dia') return;
-  const ed = edita(), K = cams.filter(c => c.va || c.d.length), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat(), con = E.filter(s => s.tipo !== 'provincia');
-  const ap = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length, tarde = X.reduce((a, x) => a + x.eta.filter(q => q.tarde).length, 0), dn = E.filter(s => s.diaNo).length, fin = Math.max(...X.map(x => x.fin), 0);
+  const ed = edita(), K = cams.filter(c => c.va || c.d.length), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat();
+  const ap = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length, tarde = X.reduce((a, x) => a + x.eta.filter(q => q.tarde).length, 0), dn = E.filter(s => s.diaNo).length;
   const eti = (s, q) => [s.arrastre && '<span class="et">Reprogramado</span>', s.fuera && `<span class="et a">Fuera de día${s.toca.length ? ': le toca ' + s.toca.map(i => R.DIAS[i]).join(' o ') : ''}</span>`, s.tipo === 'zona' && '<span class="et a">Ubicación aproximada</span>', s.tipo === 'nada' && '<span class="et r">Distrito no reconocido</span>', s.diaNo && '<span class="et r">No recibe este día</span>', (s.desde != null || s.hasta != null) && `<span class="et ${q && q.tarde ? 'r' : 'i'}">Recibe ${s.desde != null ? 'desde ' + Dia.hhmm(s.desde) : ''}${s.hasta != null ? ' hasta ' + Dia.hhmm(s.hasta) : ''}</span>`].filter(Boolean).join('');
-  const par = (s, i, k, q, n) => `<div class="par">${k < 0 ? '<span></span>' : `<span class="n" style="background:${COL[k % COL.length]}">${i + 1}</span>`}<div>${[...new Set(s.docs.map(d => d.cliente))].map(c => `<b>${esc(c)}</b>`).join('<br>')}<div class="dir">${esc(s.tipo === 'provincia' ? 'Agencia de transporte. Destino: ' + [...new Set(s.docs.map(d => d.dir))].join(' · ') : Dia.corta(s.docs[0].dir))}</div><div class="chico">${q ? 'Llega ' + Dia.hhmm(q.llega) + ' aprox. · ' : ''}Doc. ${s.docs.map(d => esc(d._.n || 's/n')).join(', ')}</div>${eti(s, q)}${s.nota ? `<div class="chico">${esc(s.nota)}</div>` : ''}
-  ${ed ? `<div class="ctl"><select data-k="${k}" data-i="${i}" aria-label="Camión de ${esc(s.docs[0].cliente)}"><option value="-1" ${k < 0 ? 'selected' : ''}>Dejar pendiente</option>${K.map((c, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(c.ch || 'Sin nombre')}</option>`).join('')}</select>${k < 0 ? '' : `<button class="btn mini ic" data-m="${k},${i},-1" ${i ? '' : 'disabled'} aria-label="Subir">↑</button><button class="btn mini ic" data-m="${k},${i},1" ${i < n - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button>`}</div>` : ''}</div></div>`;
-  $('z').innerHTML = `<div class="kpis">${[[enCam().length, 'documentos en ruta'], [E.length, E.length === 1 ? 'parada' : 'paradas'], [K.filter(c => c.d.length).length, K.filter(c => c.d.length).length === 1 ? 'camión' : 'camiones'], [Math.round(A.reduce((a, r) => a + R.km(r), 0)), 'km estimados'], [Dia.hhmm(fin), 'regreso del último'], [pct(con.filter(s => s.enDia).length, con.length), 'en su día de despacho']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>
+  if (fr.ch && !K.some(c => c.ch === fr.ch)) fr.ch = ''; const VD = [...new Set([...enCam(), ...pen].map(d => d.v))].filter(Boolean).sort(); if (fr.vd && !VD.includes(fr.vd)) fr.vd = '';
+  const veC = k => !fr.ch || K[k].ch === fr.ch, veS = s => !fr.vd || s.docs.some(d => d.vend === fr.vd), ver = A.map((r, k) => veC(k) ? r.filter(veS) : []), nv = ver.flat().length, KV = K.filter((c, k) => c.d.length && veC(k)), EV = A.filter((r, k) => veC(k)).flat();
+  const par = (s, i, k, q, n) => !veS(s) ? '' : `<div class="par">${k < 0 ? '<span></span>' : `<span class="n" style="background:${COL[k % COL.length]}">${i + 1}</span>`}<div>${[...new Set(s.docs.map(d => d.cliente))].map(c => `<b>${esc(c)}</b>`).join('<br>')}<div class="dir">${esc(s.tipo === 'provincia' ? 'Agencia de transporte. Destino: ' + [...new Set(s.docs.map(d => d.dir))].join(' · ') : Dia.corta(s.docs[0].dir))}</div><div class="chico">${q ? 'Llega ' + Dia.hhmm(q.llega) + ' aprox. · ' : ''}Doc. ${s.docs.map(d => esc(d._.n || 's/n')).join(', ')}<br>Vendedor: ${esc([...new Set(s.docs.map(d => d.vend))].filter(Boolean).join(', ') || 'sin dato')}</div>${eti(s, q)}${s.nota ? `<div class="chico">${esc(s.nota)}</div>` : ''}
+  ${ed ? `<div class="ctl"><select data-k="${k}" data-i="${i}" aria-label="Camión de ${esc(s.docs[0].cliente)}"><option value="-1" ${k < 0 ? 'selected' : ''}>Dejar pendiente</option>${K.map((c, j) => `<option value="${j}" ${j === k ? 'selected' : ''}>${esc(c.ch || 'Sin nombre')}</option>`).join('')}</select>${k < 0 || fr.vd ? '' : `<button class="btn mini ic" data-m="${k},${i},-1" ${i ? '' : 'disabled'} aria-label="Subir">↑</button><button class="btn mini ic" data-m="${k},${i},1" ${i < n - 1 ? '' : 'disabled'} aria-label="Bajar">↓</button>`}</div>` : ''}</div></div>`;
+  $('z').innerHTML = `<div class="kpis">${[[KV.reduce((a, c) => a + c.d.length, 0), 'documentos en ruta'], [EV.length, EV.length === 1 ? 'parada' : 'paradas'], [KV.length, KV.length === 1 ? 'camión' : 'camiones'], [Math.round(A.reduce((a, r, k) => a + (veC(k) ? R.km(r) : 0), 0)), 'km estimados'], [Dia.hhmm(Math.max(...X.map((x, k) => veC(k) ? x.fin : 0), 0)), KV.length === 1 ? 'regreso estimado' : 'regreso del último'], [pct(EV.filter(s => s.tipo !== 'provincia' && s.enDia).length, EV.filter(s => s.tipo !== 'provincia').length), 'en su día de despacho']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>
   ${tarde ? `<div class="aviso mal">${nn(tarde, 'parada llegaría', 'paradas llegarían')} fuera de su horario de recepción. ${tarde === 1 ? 'Está marcada' : 'Están marcadas'} en rojo: súbela en el orden o pásala a otro camión.</div>` : ''}${dn ? `<div class="aviso mal">${nn(dn, 'cliente no recibe', 'clientes no reciben')} este día de la semana.</div>` : ''}${ap ? `<div class="aviso">${ap} de ${E.length} paradas usan una ubicación aproximada. Revisa su orden y que el chofer se guíe por la dirección.</div>` : ''}
-  <div id="mapa"></div><div class="rutas">${K.map((c, k) => `<section class="caja"><div class="titc" style="margin:0"><h3><i class="pt" style="background:${COL[k % COL.length]}"></i>${esc(c.ch || 'Sin nombre')} · ${esc(c.pl || 'sin placa')}</h3>${ed && A[k].length > 2 ? `<button class="btn mini" data-o="${k}">Mejor orden</button>` : ''}</div><p class="chico">${nn(A[k].length, 'parada', 'paradas')} · ${Math.round(R.km(A[k]))} km · ${A[k].length ? 'regresa ' + Dia.hhmm(X[k].fin) + ' aprox.' : 'sin pedidos'}</p>${A[k].map((s, i) => par(s, i, k, X[k].eta[i], A[k].length)).join('')}</section>`).join('')}
-  ${Pn.length ? `<section class="caja"><h3>Quedan pendientes</h3><p class="chico">${nn(pen.length, 'documento', 'documentos')}. Pasan solos al siguiente despacho.</p>${Pn.map((s, i) => par(s, i, -1)).join('')}</section>` : ''}</div>
+  <section class="caja"><div class="campos"><label class="c">Camión y chofer<select id="fch"><option value="">Todos los camiones</option>${K.filter(c => c.ch).map(c => `<option value="${esc(c.ch)}" ${c.ch === fr.ch ? 'selected' : ''}>${esc(c.ch)} · ${esc(c.pl || 'sin placa')}</option>`).join('')}</select></label><label class="c">Vendedor<select id="fvd"><option value="">Todos los vendedores</option>${VD.map(v => `<option ${v === fr.vd ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>${fr.ch || fr.vd ? `<div><p class="chico" style="margin-bottom:4px">Se ven ${nv} de ${E.length} paradas</p><button class="btn" id="fno">Quitar filtros</button></div>` : ''}</div></section>
+  <div id="mapa"></div><div class="rutas">${K.map((c, k) => !veC(k) || fr.vd && !ver[k].length ? '' : `<section class="caja"><div class="titc" style="margin:0"><h3><i class="pt" style="background:${COL[k % COL.length]}"></i>${esc(c.ch || 'Sin nombre')} · ${esc(c.pl || 'sin placa')}</h3>${ed && A[k].length > 2 ? `<button class="btn mini" data-o="${k}">Mejor orden</button>` : ''}</div><p class="chico">${nn(A[k].length, 'parada', 'paradas')} · ${Math.round(R.km(A[k]))} km · ${A[k].length ? 'regresa ' + Dia.hhmm(X[k].fin) + ' aprox.' : 'sin pedidos'}</p>${A[k].map((s, i) => par(s, i, k, X[k].eta[i], A[k].length)).join('')}</section>`).join('')}
+  ${Pn.some(veS) && !fr.ch ? `<section class="caja"><h3>Quedan pendientes</h3><p class="chico">${nn(pen.length, 'documento', 'documentos')}. Pasan solos al siguiente despacho.</p>${Pn.map((s, i) => par(s, i, -1)).join('')}</section>` : ''}</div>
   <div class="botones"><button class="btn pri" id="sg">Siguiente: enviar</button><span class="chico">Horas y km estimados: salida 7:30, media hora por entrega. No considera el peso de la carga.</span></div>`;
   const y0 = () => { const y = scrollY; cambio(); pinta(); setTimeout(() => scrollTo(0, y), 60); };
   $('z').querySelectorAll('select[data-k]').forEach(x => x.onchange = () => {
@@ -198,14 +222,26 @@ async function paso3() {
   });
   $('z').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const [k, i, d] = b.dataset.m.split(',').map(Number), S = A[k].slice(); [S[i], S[i + d]] = [S[i + d], S[i]]; K[k].d = suelta(S); y0(); });
   $('z').querySelectorAll('[data-o]').forEach(b => b.onclick = () => { K[b.dataset.o].d = suelta(Dia.ordenar(A[b.dataset.o])); y0(); });
-  $('sg').onclick = () => irPaso(4); mapa(A, K, X);
+  $('fch').onchange = e => { fr.ch = e.target.value; refiltra(); }; $('fvd').onchange = e => { fr.vd = e.target.value; refiltra(); }; if ($('fno')) $('fno').onclick = () => { fr = { ch: '', vd: '' }; refiltra(); };
+  $('sg').onclick = () => irPaso(4); mapa(A, K, X, veC, veS);
 }
-function mapa(A, K, X) {
+const corto = v => { const t = v.split(' '), n = t.length > 3 ? [t[0], t[2]] : t.slice(0, 2); return n.map(x => x[0] + x.slice(1).toLowerCase()).join(' '); };
+function refiltra() { const y = scrollY, z = $('z'); z.style.minHeight = z.offsetHeight + 'px'; paso3().then(() => { z.style.minHeight = ''; scrollTo(0, y); }); }
+function mapa(A, K, X, veC, veS) {
   quitarMapa(); const mp = mapaL = L.map('mapa', { zoomSnap: .5 }).setView(R.ALMACEN, 11); mp.attributionControl.setPrefix(false); negociosMapa(mp, '#5b6673', true); fondoMapa(mp); pantallaCompleta(mp); distritosMapa(mp, n => n.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase()));
   const T = [R.ALMACEN]; L.marker(R.ALMACEN, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: '<span style="background:#000">A</span>' }), zIndexOffset: 900 }).bindPopup('Almacén').addTo(mp);
-  A.forEach((r, k) => { if (!r.length) return; const c = COL[k % COL.length]; L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 4, opacity: .8 }).addTo(mp);
-    r.forEach((s, i) => { T.push(s.p); L.marker(s.p, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: `<span style="background:${c}">${i + 1}</span>` }) }).bindPopup(`<b>${i + 1}. ${esc(s.docs[0].cliente)}</b><br>${esc(Dia.corta(s.docs[0].dir))}<br>${esc(K[k].ch)}, llega ${Dia.hhmm(X[k].eta[i].llega)} aprox.`).addTo(mp); }); });
-  mp.fitBounds(T, { padding: [28, 28], animate: false });
+  A.forEach((r, k) => { if (!veC(k) || !r.some(veS)) return; const c = COL[k % COL.length]; L.polyline([R.ALMACEN, ...r.map(s => s.p), R.ALMACEN], { color: c, weight: 4, opacity: fr.vd ? .25 : .8 }).addTo(mp);
+    r.forEach((s, i) => { if (!veS(s)) return; T.push(s.p); L.marker(s.p, { icon: L.divIcon({ className: 'num', iconSize: [22, 22], html: `<span style="background:${c}">${i + 1}</span>` }) }).bindPopup(`<b>${i + 1}. ${esc(s.docs[0].cliente)}</b><br>${esc(Dia.corta(s.docs[0].dir))}<br>${esc(K[k].ch)}, llega ${Dia.hhmm(X[k].eta[i].llega)} aprox.`).addTo(mp); }); });
+  // Recuadro con lo que lleva cada camión a la vista; está dentro del mapa para verse también en pantalla completa.
+  const V = A.map((r, k) => ({ r, k, n: r.filter(veS).length })).filter(v => v.r.length && veC(v.k) && v.n), cu = L.control({ position: 'bottomleft' });
+  cu.onAdd = () => {
+    const e = L.DomUtil.create('div', 'resu'), docs = r => r.reduce((a, s) => a + s.docs.length, 0), par = (n, t) => fr.vd ? `<b>${n}</b> de ${t} paradas` : `<b>${t}</b> ${t === 1 ? 'parada' : 'paradas'}`; L.DomEvent.disableClickPropagation(e); L.DomEvent.disableScrollPropagation(e);
+    // Pedidos (documentos) de cada vendedor en la ruta, de mayor a menor.
+    const vend = r => { const c = {}; r.forEach(s => s.docs.forEach(d => { const v = d.vend || 'Sin vendedor'; c[v] = (c[v] || 0) + 1; })); return Object.entries(c).filter(x => !fr.vd || x[0] === fr.vd).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'es')).map(([v, n]) => `<li><span title="${esc(v)}">${esc(corto(v))}</span><b>${n}</b></li>`).join(''); };
+    e.innerHTML = `<details ${innerWidth > 700 ? 'open' : ''}><summary>Pedidos por ruta y vendedor</summary>` + V.map(({ r, k, n }) => `<div><p><i class="pt" style="background:${COL[k % COL.length]}"></i><strong>${esc(K[k].ch || 'Sin nombre')} · ${esc(K[k].pl || 'sin placa')}</strong></p><p>${par(n, r.length)}, ${nn(docs(r), 'pedido', 'pedidos')}</p><p class="chico">${Math.round(R.km(r))} km, regresa ${Dia.hhmm(X[k].fin)} aprox.</p><ul>${vend(r)}</ul></div>`).join('') + (V.length > 1 ? `<div><p>Total: ${par(V.reduce((a, v) => a + v.n, 0), V.reduce((a, v) => a + v.r.length, 0))}</p></div>` : V.length ? '' : '<div>Sin paradas con ese filtro</div>') + '</details>';
+    return e;
+  };
+  cu.addTo(mp); mp.fitBounds(T, { paddingTopLeft: [innerWidth > 700 ? 230 : 28, 28], paddingBottomRight: [28, 28], animate: false });
 }
 
 // ---- Partes para el grupo ----
@@ -343,6 +379,22 @@ function verInd() {
   $('ip').onchange = e => { im = e.target.value; verInd(); };
 }
 
+// ================= Choferes y camiones =================
+const EQ = [['CHOFER', 'Choferes', 'Nombre'], ['CAMION', 'Camiones', 'Placa'], ['AUXILIAR', 'Auxiliares', 'Nombre']];
+function verEq() {
+  titulo('Choferes y camiones'); const ed = I.edita, dis = ed ? '' : 'disabled', ord = t => I.equipo.filter(x => x.t === t).sort((a, b) => b.a - a.a || a.n.localeCompare(b.n, 'es'));
+  const fl = (x, t, h) => `<tr><td><input type="text" data-k="n" aria-label="${h}" value="${esc(x.n)}" ${dis} maxlength="40"></td>${t === 'CAMION' ? '' : `<td><input type="tel" data-k="c" aria-label="Celular" value="${esc(x.c)}" ${dis} maxlength="12"></td>`}<td style="text-align:center"><input type="checkbox" data-k="a" aria-label="Activo" ${x.a ? 'checked' : ''} ${dis} style="width:20px;height:20px"></td>${ed ? '<td><button class="btn mini" data-b>Quitar</button></td>' : ''}</tr>`;
+  m.innerHTML = `<div class="aviso inf">Solo los activos aparecen en las listas de Despacho del día. Si alguien deja de trabajar, desmárcalo: sus rutas anteriores no cambian.</div>${ed ? '<div class="botones" style="margin:0"><button class="btn pri" id="eg">Guardar cambios</button><span id="es" class="chico" aria-live="polite"></span></div>' : ''}<div class="dosc eqs">${EQ.map(([t, n, h]) => `<section class="caja"><div class="titc"><h2>${n}</h2>${ed ? `<button class="btn mini" data-mas="${t}">Agregar</button>` : ''}</div><div class="tw"><table><thead><tr><th>${h}</th>${t === 'CAMION' ? '' : '<th>Celular</th>'}<th>Activo</th>${ed ? '<th></th>' : ''}</tr></thead><tbody data-t="${t}">${ord(t).map(x => fl(x, t, h)).join('')}</tbody></table></div></section>`).join('')}</div>`;
+  if (!ed) return; const falta = () => { $('es').textContent = 'Hay cambios sin guardar.'; }; m.oninput = e => { if (vista === 'eq' && e.target.closest('.eqs')) falta(); };
+  m.querySelectorAll('[data-mas]').forEach(b => b.onclick = () => { const t = b.dataset.mas, q = m.querySelector(`[data-t=${t}]`); q.insertAdjacentHTML('afterbegin', fl({ n: '', c: '', a: true }, t, 'Nombre')); q.querySelector('input').focus(); });
+  m.querySelectorAll('tbody').forEach(q => q.onclick = e => { if (e.target.closest('[data-b]')) { e.target.closest('tr').remove(); falta(); } });
+  $('eg').onclick = async e => {
+    const L = [...m.querySelectorAll('[data-t]')].flatMap(q => [...q.rows].map(r => ({ t: q.dataset.t, n: r.querySelector('[data-k=n]').value.trim().toUpperCase(), c: (r.querySelector('[data-k=c]') || { value: '' }).value.replace(/\D/g, ''), a: r.querySelector('[data-k=a]').checked }))).filter(x => x.n);
+    const mal = L.find(x => x.c && !/^9\d{8}$/.test(x.c)), rep = L.find((x, i) => L.findIndex(y => y.t === x.t && y.n === x.n) !== i); if (mal || rep) { $('es').textContent = mal ? `Revisa el celular de ${mal.n}: son 9 dígitos y empieza con 9.` : `${rep.n} está repetido.`; return; }
+    e.target.disabled = true; $('es').textContent = 'Guardando…'; const r = await api({ a: 'equipoGuardar', filas: L }); if (r.ok) I.equipo = r.equipo; if (vista !== 'eq') return; if (r.ok) verEq(); else e.target.disabled = false; $('es').textContent = r.ok ? 'Guardado.' : r.error;
+  };
+}
+
 // ================= Horarios =================
 const HC = [['cliente', 'Cliente'], ['direccion', 'Local (palabras de la dirección)'], ['dias', 'Días que recibe'], ['desde', 'Desde'], ['hasta', 'Hasta'], ['corte_desde', 'No atiende desde'], ['corte_hasta', 'No atiende hasta'], ['espera', 'Espera (min)'], ['nota', 'Nota para el chofer']];
 function verHor() {
@@ -361,7 +413,7 @@ function verHor() {
 // ================= Guía =================
 function verGuia() {
   titulo('Paso a paso');
-  m.innerHTML = `<section class="caja"><h2>La tarde anterior</h2><ol class="guia"><li><b>Pedidos.</b> Exporta del sistema los reportes de despacho y súbelos juntos, sin modificarlos. Lo que quedó pendiente o reprogramado ya aparece solo.</li><li><b>Camiones.</b> Marca los que salen y corrige chofer, placa o auxiliares. Luego toca "Proponer rutas".</li><li><b>Rutas.</b> Revisa el mapa y los avisos. Puedes pasar una parada a otro camión, cambiar el orden o dejarla pendiente. Se guarda solo.</li><li><b>Enviar.</b> Publica para los choferes e imprime las hojas para la carga de la noche.</li></ol></section>
+  m.innerHTML = `<section class="caja"><h2>La tarde anterior</h2><ol class="guia"><li><b>Pedidos.</b> Exporta del sistema los reportes de despacho y súbelos juntos, sin modificarlos. Lo que quedó pendiente o reprogramado ya aparece solo.</li><li><b>Camiones.</b> Elige en las listas el chofer, el camión y los auxiliares de cada unidad que sale. Luego toca "Proponer rutas".</li><li><b>Rutas.</b> Revisa el mapa y los avisos. Puedes filtrar por chofer o vendedor, pasar una parada a otro camión, cambiar el orden o dejarla pendiente. Se guarda solo.</li><li><b>Enviar.</b> Publica para los choferes e imprime las hojas para la carga de la noche.</li></ol></section>
   <section class="caja"><h2>El día del despacho</h2><ol class="guia"><li><b>En la mañana,</b> en Enviar, copia la imagen y el texto de la programación y pégalos en el grupo.</li><li><b>Durante el día,</b> en Avance y cierre, marca cada documento según avisen los choferes. En lo que no se entregó, elige el motivo.</li><li><b>Para el avance,</b> copia la imagen y el texto del parte. Llevan la hora y los estados de ese momento.</li><li><b>Al terminar,</b> cambia el parte a "Cierre", envíalo al grupo y toca "Cerrar y archivar".</li></ol></section>
   <section class="caja"><h2>Para tener en cuenta</h2><ol class="guia"><li>Varias personas pueden marcar el avance a la vez. Si dos cambian las rutas al mismo tiempo, la página avisa y muestra la última versión.</li><li>Un día cerrado se puede reabrir para corregirlo.</li><li>El enlace de esta página es la llave de acceso: no lo compartas en el grupo.</li></ol></section>`;
 }
