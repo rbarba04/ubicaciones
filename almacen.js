@@ -250,16 +250,23 @@ function mapa(A, K, X, veC, veS) {
 /** Cuadros e texto listos para WhatsApp. */
 function parte(caja, dia, f, t, cerrado) {
   const hr = t === 'avance' ? horaYa() : '', sello = ddmm(f) + (hr ? ' ' + hr : ''), B = dia.cam.filter(c => c.d.length).map(c => t === 'inicio' ? { ...c, d: c.d.map(d => ({ ...d, s: 'U' })) } : c), P = dia.pen.length ? [{ pen: 1, d: dia.pen }] : [];
-  const TX = Dia.texto(t === 'inicio' ? { cam: B, pen: dia.pen } : dia, t, larga(f), hr), todo = Dia.lienzo([...B, ...(t === 'avance' ? [] : P)], sello), nom = { inicio: 'Programacion', avance: 'Avance', final: 'Cierre' }[t] + ' ' + ddmm(f).replace(/\//g, '-');
+  const TX0 = Dia.texto(t === 'inicio' ? { cam: B, pen: dia.pen } : dia, t, larga(f), hr), todo = Dia.lienzo([...B, ...(t === 'avance' ? [] : P)], sello), nom = { inicio: 'Programacion', avance: 'Avance', final: 'Cierre' }[t] + ' ' + ddmm(f).replace(/\//g, '-');
+  // Lo elegido en "Qué enviar": manda en la vista previa y en todos los botones.
+  let im = todo, nm = nom, TX = TX0, cual = 'todos los cuadros';
   const blob = c => new Promise(r => c.toBlob(r, 'image/png')), di = t => { caja.querySelector('.di').textContent = t; };
   const baja = async (c, n) => { const a = document.createElement('a'); a.href = URL.createObjectURL(await blob(c)); a.download = n + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-  const copia = async (c, n) => { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob(c) })]); di('Imagen copiada. Pégala en el grupo con Ctrl + V.'); } catch (e) { await baja(c, n); di('Este navegador no deja copiar imágenes: se descargó.'); } };
+  const copia = async (c, n) => { const q = cual; try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob(c) })]); di(`Imagen copiada (${q}). Pégala en el grupo con Ctrl + V.`); } catch (e) { await baja(c, n); di('Este navegador no deja copiar imágenes: se descargó.'); } };
   caja.innerHTML = `<div class="botones" style="margin-top:0"><button class="btn pri" data-x="img">Copiar imagen</button><button class="btn" data-x="txt">Copiar texto</button><button class="btn" data-x="baja">Descargar imagen</button><button class="btn wa" data-x="comp" hidden>Compartir por WhatsApp</button><span class="di chico" aria-live="polite"></span></div>
-  <div class="botones" style="margin-top:8px"><span class="chico">Un solo cuadro:</span>${[...B, ...P].map((b, i) => `<button class="btn mini" data-c="${i}">${esc(b.pen ? 'Pendientes' : b.ch)}</button>`).join('')}</div><pre>${esc(TX)}</pre><div class="tw"></div>`;
+  <div class="botones" style="margin-top:12px" role="group" aria-label="Qué enviar"><span class="chico">Qué enviar:</span>${[{ todo: 1 }, ...B, ...P].map((b, i) => `<button class="btn mini eli" data-c="${i - 1}" aria-pressed="${!i}">${esc(b.todo ? 'Todos' : b.pen ? 'Pendientes' : b.ch)}</button>`).join('')}</div><pre>${esc(TX)}</pre><div class="tw"></div>`;
   caja.querySelector('.tw').append(todo); const q = k => caja.querySelector(`[data-x=${k}]`);
-  q('img').onclick = () => copia(todo, nom); q('baja').onclick = () => baja(todo, nom); q('txt').onclick = async () => { try { await navigator.clipboard.writeText(TX); di('Texto copiado.'); } catch (e) { prompt('Copia el texto:', TX); } };
-  caja.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { const x = [...B, ...P][b.dataset.c]; copia(Dia.lienzo([x], sello), nom + ' ' + (x.pen ? 'pendientes' : x.ch)); });
-  if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] })) { q('comp').hidden = false; q('comp').onclick = async () => { try { await navigator.share({ files: [new File([await blob(todo)], nom + '.png', { type: 'image/png' })], text: TX }); } catch (e) { /* canceló */ } }; }
+  q('img').onclick = () => copia(im, nm); q('baja').onclick = () => baja(im, nm); q('txt').onclick = async () => { try { await navigator.clipboard.writeText(TX); di('Texto copiado.'); } catch (e) { prompt('Copia el texto:', TX); } };
+  caja.querySelectorAll('[data-c]').forEach(b => b.onclick = () => {
+    const x = [...B, ...P][b.dataset.c]; caja.querySelectorAll('[data-c]').forEach(y => y.setAttribute('aria-pressed', y === b));
+    cual = x ? x.pen ? 'pendientes' : x.ch : 'todos los cuadros'; im = x ? Dia.lienzo([x], sello) : todo; nm = nom + (x ? ' ' + cual : '');
+    TX = !x ? TX0 : x.pen ? [`*Pendientes por despachar, ${larga(f)}:* ${x.d.length}`, ...x.d.map(d => `• ${d.c} (doc. ${d.n || 's/n'})${d.s === 'M' ? ': embalado' : ''}`)].join('\n') : Dia.texto({ cam: [x], pen: [] }, t, larga(f), hr);
+    caja.querySelector('pre').textContent = TX; caja.querySelector('.tw').replaceChildren(im); di('');
+  });
+  if (matchMedia('(pointer:coarse)').matches && navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.png', { type: 'image/png' })] })) { q('comp').hidden = false; q('comp').onclick = async () => { try { await navigator.share({ files: [new File([await blob(im)], nm + '.png', { type: 'image/png' })], text: TX }); } catch (e) { /* canceló */ } }; }
 }
 /** Hoja con el formato del Excel del almacén. */
 async function excel(dia, f) {
@@ -281,7 +288,7 @@ function paso4() {
   $('z').innerHTML = `<div class="dosc"><section class="caja"><h2>1. Publica las rutas</h2><p class="sub">${pub ? 'Publicadas. Si cambias algo en Rutas, vuelve a publicar para que los choferes lo vean.' : 'Los choferes ven sus paradas en su enlace, con el mapa. Desde ese momento se puede marcar el avance.'}</p>${ed ? `<button class="btn pri" id="pu">${pub ? 'Volver a publicar' : 'Publicar para los choferes'}</button>` : ''}<div id="rp" aria-live="polite"></div>
   ${pub && I.edita ? `<h3 style="margin-top:16px">Enlace de cada chofer</h3>${cams.filter(c => c.d.length).map(c => { const h = cel(c); return `<div class="botones" style="margin-top:8px"><b style="min-width:110px">${esc(c.ch)}</b>${h ? `<a class="btn mini wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Aquí ves tus entregas del ' + larga(F) + ': ' + url(h))}">WhatsApp</a><button class="btn mini" data-u="${esc(url(h))}">Copiar enlace</button>` : '<span class="chico">Se crea al publicar.</span>'}</div>`; }).join('')}` : ''}</section>
   <section class="caja"><h2>2. Hojas para la carga</h2><p class="sub">Una hoja por camión, con el orden de paradas, documentos y lo que se cobra.</p><div class="botones"><button class="btn" id="im">Imprimir hojas</button><button class="btn" id="xl">Descargar Excel</button></div></section></div>
-  <section class="caja parte"><h2>3. Envía la programación al grupo</h2><p class="sub">Copia la imagen y el texto, y pégalos en el grupo de WhatsApp.</p><div id="pt"></div></section>${pub ? '<div class="botones"><button class="btn pri" id="sg">Siguiente: avance</button></div>' : ''}`;
+  <section class="caja parte"><h2>3. Envía la programación al grupo</h2><p class="sub">Elige qué enviar, copia la imagen y el texto, y pégalos en el grupo de WhatsApp.</p><div id="pt"></div></section>${pub ? '<div class="botones"><button class="btn pri" id="sg">Siguiente: avance</button></div>' : ''}`;
   parte($('pt'), diaAct(), F, 'inicio'); $('im').onclick = imprimir; $('xl').onclick = () => excel(diaAct(), F); if ($('sg')) $('sg').onclick = () => irPaso(5);
   $('z').querySelectorAll('[data-u]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.u); b.textContent = 'Copiado'; } catch (e) { prompt('Copia el enlace:', b.dataset.u); } });
   if ($('pu')) $('pu').onclick = async e => {
