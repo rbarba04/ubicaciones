@@ -4,8 +4,8 @@ const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG
 const R = Rutas, V = new URLSearchParams(location.hash.slice(1)).get('v') || '', $ = i => document.getElementById(i), m = $('m');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const COL = ['#1f63c4', '#c65f00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#007a8f', '#c2307f', '#6b5a00', '#5b6673', '#1c2430'];
-const COPIA = window.Ensayo ? 'rd-pedidos-prueba' : 'rd-pedidos';
-const PRUEBA = !!window.Ensayo; // almacen-prueba.html: ver ensayo.js
+const COPIA = window.PRUEBA ? 'rd-pedidos-prueba' : 'rd-pedidos';
+const PRUEBA = !!window.PRUEBA; // almacen-prueba.html: ver ensayo.js
 const api = o => PRUEBA ? Ensayo.atender(o, servicio) : servicio(o);
 async function servicio(o) {
   const ct = new AbortController(), t = setTimeout(() => ct.abort(), 90000);
@@ -470,6 +470,7 @@ function verGuia() {
 (async () => {
   if (PRUEBA) { document.title = 'PRUEBA: Rutas de Despacho'; $('cab').insertAdjacentHTML('beforebegin', '<div class="aviso inf" style="margin-top:12px"><b>Entorno de prueba.</b> Usa los pedidos reales, pero nada llega a la página normal, a los choferes ni al histórico. Tus ensayos quedan en esta pestaña hasta que la cierres. <button class="btn mini" id="cero">Empezar de nuevo</button></div>'); $('cero').onclick = () => { if (confirm('¿Borrar tus ensayos y volver a los datos reales?')) { sucio = false; Ensayo.borrar(); location.reload(); } }; }
   if (!V) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso('Abre esta página con el enlace de despacho.', 'mal'); return; }
+  if (PRUEBA && !window.Ensayo) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso('No cargó el entorno de prueba. Recarga la página.', 'mal'); return; } // nunca seguir hacia los datos reales
   const r = await api({ a: 'rutasInicio' }); if (!r.ok) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso(r.error, 'mal'); return; }
   I = r; if (PRUEBA) Ensayo.dias().forEach(indice); const a = listos().filter(d => d.e === 'cerrado'); $('pie').textContent = a.length ? `${a.length} días archivados. Último: ${ddmm(a[a.length - 1].f)}.` : 'Aún no hay días archivados.'; if (!I.edita) $('pie').textContent += ' Solo consulta.'; nav(); verDia();
 })();
