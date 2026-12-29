@@ -4,8 +4,16 @@ const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG
 const R = Rutas, V = new URLSearchParams(location.hash.slice(1)).get('v') || '', $ = i => document.getElementById(i), m = $('m');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const COL = ['#1f63c4', '#c65f00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#007a8f', '#c2307f', '#6b5a00', '#5b6673', '#1c2430'];
-const COPIA = 'rd-pedidos';
+const COPIA = window.PRUEBA ? 'rd-pedidos-prueba' : 'rd-pedidos';
+// Versión de prueba (almacen-prueba.html): lee los datos reales pero ningún cambio sale del navegador.
+const PRUEBA = !!window.PRUEBA, ALTERNATIVAS = PRUEBA, ENSAYO = new Map();
+function ensayo(o) {
+  if (o.a === 'rutaDia' && ENSAYO.has(o.fecha)) return { ok: true, dia: JSON.parse(ENSAYO.get(o.fecha)) };
+  if (o.a === 'rutaGuardar') { const d = { f: o.fecha, e: o.estado || 'borrador', ver: (o.base || 0) + 1, act: hoyL() + ' ' + horaYa(), ...JSON.parse(JSON.stringify(o.dia)) }; Dia.todos(d).forEach((x, i) => { x.u = 'p' + i; }); ENSAYO.set(o.fecha, JSON.stringify(d)); return { ok: true, dia: d }; }
+  return ['rutasInicio', 'rutaDia', 'rutaPrevios', 'rutaBuscar', 'ubicar'].includes(o.a) ? null : { ok: false, error: 'Versión de prueba: esta acción no se guarda ni se envía.' };
+}
 async function api(o) {
+  if (PRUEBA) { const r = ensayo(o); if (r) return r; }
   const ct = new AbortController(), t = setTimeout(() => ct.abort(), 90000);
   try { const r = await fetch(API, { method: 'POST', body: JSON.stringify({ ...o, v: V }), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
   catch (e) { return { ok: false, red: true, error: 'No hubo respuesta. Revisa tu internet y vuelve a intentar.' }; }
@@ -21,7 +29,7 @@ const aviso = (t, k) => { $('msj').innerHTML = t ? `<div class="aviso ${k || ''}
 const lib = () => window.XLSX ? Promise.resolve() : new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'xlsx.full.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
 const filasDe = w => XLSX.utils.sheet_to_json(w, { header: 1, raw: false, defval: '' });
 
-let I = null, vista = 'dia', F = '', D = null, prev = [], cams = [], pen = [], paso = 1, tipo = 'avance', guardando = false, sucio = false, espera = 0, carga = 0, mapaL = null, solo = false, fr = { ch: '', vd: '' }, abierto = null, turnoG = Promise.resolve();
+let I = null, vista = 'dia', F = '', D = null, prev = [], cams = [], pen = [], paso = 1, tipo = 'avance', guardando = false, sucio = false, espera = 0, carga = 0, mapaL = null, solo = false, fr = { ch: '', vd: '' }, abierto = null, alt = null, mira = -1, turnoG = Promise.resolve();
 const geo = new Map(); let zonas = {};
 
 const SEC = [['dia', 'Despacho del día'], ['hist', 'Histórico'], ['ind', 'Indicadores'], ['eq', 'Choferes y camiones'], ['hor', 'Horarios de clientes'], ['guia', 'Paso a paso']];
@@ -51,7 +59,7 @@ function indice(dia) {
 function resumen(d) { const L = d.cam.flatMap(c => c.d), t = Dia.cuenta(L), mot = {}; L.forEach(x => { if (/[GR]/.test(x.s)) { const k = x.s + '|' + (x.m || 'Sin motivo'); mot[k] = (mot[k] || 0) + 1; } }); const q = t => ({ ent: t.E, rep: t.G + t.P, rec: t.R, rut: t.U + t.M, anu: t.X }); return { doc: L.length, ...q(t), pen: d.pen.length, mot, cam: d.cam.map(c => ({ ch: c.ch, pl: c.pl, doc: c.d.length, ...q(Dia.cuenta(c.d)) })) }; }
 
 async function abrirDia(f, p) {
-  await terminar(); F = f; const yo = ++carga; quitarMapa(); cabDia(); m.innerHTML = '<p class="sub">Cargando el día…</p>';
+  await terminar(); F = f; alt = null; mira = -1; const yo = ++carga; quitarMapa(); cabDia(); m.innerHTML = '<p class="sub">Cargando el día…</p>';
   const [a, b] = await Promise.all([api({ a: 'rutaDia', fecha: f }), api({ a: 'rutaPrevios', fecha: f })]); if (yo !== carga || vista !== 'dia') return;
   if (!a.ok || !b.ok) { aviso((a.ok ? b : a).error, 'mal'); m.innerHTML = '<button class="btn" id="re">Reintentar</button>'; $('re').onclick = () => { aviso(''); abrirDia(f, p); }; return; }
   prev = b.dias; fr = { ch: '', vd: '' }; const ult = prev.length ? prev[prev.length - 1] : null;
@@ -81,7 +89,7 @@ function pinta() {
   m.querySelectorAll('[data-p]').forEach(b => b.onclick = () => irPaso(+b.dataset.p));
   [0, paso1, paso2, paso3, paso4, paso5][paso]();
 }
-async function irPaso(p) { aviso(''); await terminar(); paso = p; abierto = null; pinta(); scrollTo(0, 0); }
+async function irPaso(p) { aviso(''); await terminar(); paso = p; abierto = null; mira = -1; pinta(); scrollTo(0, 0); }
 
 // ---- Guardado ----
 function cambio() { // guarda solo, un momento después del último cambio
@@ -197,14 +205,51 @@ async function proponer() {
   $('pr').disabled = true; e.innerHTML = '<p class="sub" style="margin-top:12px">Buscando las ubicaciones y armando las rutas…</p>';
   if (!await ubicar(todosP())) { $('pr').disabled = false; e.innerHTML = ''; return; } await new Promise(r => setTimeout(r, 30));
   const L = todosP().filter(d => d.s !== 'M' && d.s !== 'X' && d.s !== 'E'), re = todosP().filter(d => !L.includes(d)), S = paradas(L); if (!S.length) { $('pr').disabled = false; return mal('No hay pedidos para repartir.'); }
-  const x = Dia.proponer(S, K.map(() => Math.ceil(S.length / K.length) + 3)); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
+  const tp = topesDe(S, K), y = ALTERNATIVAS && await Dia.alternativas(S, tp), x = y ? { rutas: y.ops[0], fuera: y.fuera } : Dia.proponer(S, tp); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
+  alt = y ? { ch: n.join(), docs: new Set(enCam()), ops: y.ops.map(o => o.map(suelta)) } : null; mira = -1;
   sucio = true; if (await guardar()) { paso = 3; aviso(''); pinta(); scrollTo(0, 0); } else pinta();
+}
+
+// ---- Otras formas de repartir ----
+const topesDe = (S, K) => K.map(() => Math.ceil(S.length / K.length) + 3);
+const conCarga = () => cams.filter(c => c.d.length);
+/** Las opciones guardadas valen solo si siguen siendo los mismos pedidos y choferes. */
+const altVale = () => { const L = enCam(); return !!alt && alt.ch === conCarga().map(c => c.ch).join() && alt.docs.size === L.length && L.every(d => alt.docs.has(d)); };
+const nomZ = t => t.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase()).replace(/ (De|Del|La|Las|Los|El) /g, x => x.toLowerCase());
+let turnoA = 0;
+async function buscarAlt() {
+  const yo = ++turnoA, f = F, K = conCarga(), S = paradas(enCam()), docs = new Set(enCam()), ch = K.map(c => c.ch).join(), sigue = () => yo === turnoA && f === F && vista === 'dia' && paso === 3;
+  const y = await Dia.alternativas(S, topesDe(S, K), 3, sigue); if (!y || !sigue()) return;
+  // Opción 1 con cada zona en el camión que ya la lleva; las demás, parecidas a la 1.
+  const m = new Map(S.flatMap(s => s.docs.map(d => [d._, s]))), hoy = K.map(c => [...new Set(c.d.map(d => m.get(d)))]), o1 = Dia.alinear(y.ops[0], hoy);
+  alt = { ch, docs, ops: [o1, ...y.ops.slice(1).map(o => Dia.alinear(o, o1))].map(o => o.map(suelta)) }; if (altVale()) pintaAlt();
+}
+const color = c => COL[cams.filter(x => x.va || x.d.length).indexOf(c) % COL.length];
+const mismas = (o, K) => o.every((L, k) => L.length === K[k].d.length && L.every(d => K[k].d.includes(d)));
+function pintaAlt() {
+  const z = $('alt'); if (!z) return; const K = conCarga();
+  if (!altVale()) { z.innerHTML = '<h2>Otras formas de repartir</h2><p class="sub" style="margin:0">Buscando opciones…</p>'; return; }
+  const O = alt.ops.map(o => { const r = o.map(paradas), x = r.map(Dia.simular); return { r, x, km: Math.round(r.reduce((a, q) => a + R.km(q), 0)), fin: Math.max(...x.map(q => q.fin)), tarde: x.reduce((a, q) => a + q.eta.filter(e => e.tarde).length, 0), sep: Dia.separadas(r) }; }), usa = alt.ops.findIndex(o => mismas(o, K));
+  if (O.length < 2) { z.innerHTML = '<h2>Otras formas de repartir</h2><p class="sub" style="margin:0">Con estos pedidos y camiones no hay otra opción que valga la pena.</p>'; return; }
+  const dif = (a, b, u) => a === b ? 'igual' : (a > b ? '+' : '−') + Math.abs(a - b) + u;
+  // Qué cambia frente a la opción 1: distritos que pasan a otro camión.
+  const pasa = o => { const de = new Map(), c = new Map(); alt.ops[0].forEach((L, k) => L.forEach(d => de.set(d, k))); o.r.forEach((r, k) => r.forEach(s => { if (de.get(s.docs[0]._) !== k) { const q = c.get(k) || new Map(); q.set(s.distrito, (q.get(s.distrito) || 0) + 1); c.set(k, q); } })); return [...c].map(([k, q]) => `<li>Pasan a <b>${esc(K[k].ch || 'Sin nombre')}</b>: ${[...q].map(([t, n]) => esc(nomZ(t)) + (n > 1 ? ' (' + n + ')' : '')).join(', ')}</li>`).join(''); };
+  z.innerHTML = `<h2>Otras formas de repartir</h2><p class="sub">Los mismos pedidos y criterios, agrupados de otra manera. Toca una para verla en el mapa.</p>${usa < 0 && mira < 0 ? '<div class="aviso" style="margin-bottom:10px">Las rutas de abajo tienen cambios hechos a mano. Si usas una opción, los reemplaza.</div>' : ''}
+  <div class="ops">${O.map((o, i) => { const v = mira < 0 ? i === usa : i === mira, h = Math.round((o.fin - O[0].fin) * 60); return `<article class="op ${v ? 'on' : ''}"><button class="ver" data-v="${i}" aria-pressed="${v}"><span class="opt"><b>Opción ${i + 1}</b>${i ? '' : '<span class="et i">Recomendada</span>'}${i === usa ? '<span class="et">En uso</span>' : ''}</span>
+  <span class="opk"><span><b>${o.km}</b> km</span><span>Vuelve <b>${Dia.hhmm(o.fin)}</b></span></span>${i ? `<span class="chico">Frente a la 1: ${o.km === O[0].km ? 'mismos km' : dif(o.km, O[0].km, ' km')}, ${h ? Math.abs(h) + ' min más ' + (h > 0 ? 'tarde' : 'temprano') : 'misma hora'}</span>` : '<span class="chico">Mejor equilibrio entre km, hora de regreso y zonas juntas</span>'}</button>
+  <ul>${o.r.map((r, k) => `<li><i class="pt" style="background:${color(K[k])}"></i>${esc(K[k].ch || 'Sin nombre')}: ${nn(r.length, 'parada', 'paradas')}, ${nn(alt.ops[i][k].length, 'pedido', 'pedidos')}, ${Dia.hhmm(o.x[k].fin)}</li>`).join('')}</ul>${i ? `<ul class="chico">${pasa(o)}</ul>` : ''}
+  ${o.sep.map(q => `<span class="et a">Separa ${q.map(nomZ).join(' de ')}</span>`).join('')}${o.tarde ? `<span class="et r">${nn(o.tarde, 'parada', 'paradas')} fuera de horario</span>` : ''}
+  ${i === usa ? '' : `<button class="btn mini ${i === mira ? 'pri' : ''}" data-us="${i}">Usar la opción ${i + 1}</button>`}</article>`; }).join('')}</div>`;
+  const on = z.querySelector('.op.on'), fila = z.querySelector('.ops'); if (on) fila.scrollLeft = on.offsetLeft - fila.offsetLeft; // en celular, la elegida queda a la vista
+  z.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { const i = +b.dataset.v; mira = i === usa ? -1 : i; refiltra(); });
+  z.querySelectorAll('[data-us]').forEach(b => b.onclick = () => { alt.ops[b.dataset.us].forEach((L, k) => { K[k].d = L.slice(); }); mira = -1; cambio(); const y = scrollY; pinta(); setTimeout(() => scrollTo(0, y), 60); });
 }
 
 // ---- Paso 3: rutas ----
 async function paso3() {
   $('z').innerHTML = '<p class="sub">Preparando el mapa…</p>'; const yo = carga; if (!await ubicar(todosP())) { $('z').innerHTML = ''; return; } if (yo !== carga || paso !== 3 || vista !== 'dia') return;
-  const ed = edita(), K = cams.filter(c => c.va || c.d.length), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat();
+  const alts = ALTERNATIVAS && edita() && !marcados() && conCarga().length > 1; if (!alts || mira >= 0 && !altVale()) mira = -1; const vp = mira >= 0; // vista previa de una opción: no se edita
+  const ed = edita() && !vp, CC = conCarga(), K = cams.filter(c => c.va || c.d.length).map(c => vp ? { ...c, d: alt.ops[mira][CC.indexOf(c)] || [] } : c), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat();
   const ap = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length, tarde = X.reduce((a, x) => a + x.eta.filter(q => q.tarde).length, 0), dn = E.filter(s => s.diaNo).length;
   const eti = (s, q) => [s.docs.length > 1 && `<span class="et i">${s.docs.length} pedidos</span>`, s.arrastre && '<span class="et">Reprogramado</span>', s.fuera && `<span class="et a">Fuera de día${s.toca.length ? ': le toca ' + s.toca.map(i => R.DIAS[i]).join(' o ') : ''}</span>`, s.tipo === 'zona' && '<span class="et a">Ubicación aproximada</span>', s.tipo === 'nada' && '<span class="et r">Distrito no reconocido</span>', s.diaNo && '<span class="et r">No recibe este día</span>', (s.desde != null || s.hasta != null) && `<span class="et ${q && q.tarde ? 'r' : 'i'}">Recibe ${s.desde != null ? 'desde ' + Dia.hhmm(s.desde) : ''}${s.hasta != null ? ' hasta ' + Dia.hhmm(s.hasta) : ''}</span>`].filter(Boolean).join('');
   if (fr.ch && !K.some(c => c.ch === fr.ch)) fr.ch = ''; const VD = [...new Set([...enCam(), ...pen].map(d => d.v))].filter(Boolean).sort(); if (fr.vd && !VD.includes(fr.vd)) fr.vd = '';
@@ -214,7 +259,7 @@ async function paso3() {
   $('z').innerHTML = `<div class="kpis">${[[KV.reduce((a, c) => a + c.d.length, 0), 'documentos en ruta'], [EV.length, EV.length === 1 ? 'parada' : 'paradas'], [KV.length, KV.length === 1 ? 'camión' : 'camiones'], [Math.round(A.reduce((a, r, k) => a + (veC(k) ? R.km(r) : 0), 0)), 'km estimados'], [Dia.hhmm(Math.max(...X.map((x, k) => veC(k) ? x.fin : 0), 0)), KV.length === 1 ? 'regreso estimado' : 'regreso del último'], [pct(EV.filter(s => s.tipo !== 'provincia' && s.enDia).length, EV.filter(s => s.tipo !== 'provincia').length), 'en su día de despacho']].map(([a, b]) => `<div class="kpi"><b>${a}</b><span>${b}</span></div>`).join('')}</div>
   ${tarde ? `<div class="aviso mal">${nn(tarde, 'parada llegaría', 'paradas llegarían')} fuera de su horario de recepción. ${tarde === 1 ? 'Está marcada' : 'Están marcadas'} en rojo: súbela en el orden o pásala a otro camión.</div>` : ''}${dn ? `<div class="aviso mal">${nn(dn, 'cliente no recibe', 'clientes no reciben')} este día de la semana.</div>` : ''}${ap ? `<div class="aviso">${ap} de ${E.length} paradas usan una ubicación aproximada. Revisa su orden y que el chofer se guíe por la dirección.</div>` : ''}
   <section class="caja"><div class="campos"><label class="c">Camión y chofer<select id="fch"><option value="">Todos los camiones</option>${K.filter(c => c.ch).map(c => `<option value="${esc(c.ch)}" ${c.ch === fr.ch ? 'selected' : ''}>${esc(c.ch)} · ${esc(c.pl || 'sin placa')}</option>`).join('')}</select></label><label class="c">Vendedor<select id="fvd"><option value="">Todos los vendedores</option>${VD.map(v => `<option ${v === fr.vd ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>${fr.ch || fr.vd ? `<div><p class="chico" style="margin-bottom:4px">Se ven ${nv} de ${E.length} paradas</p><button class="btn" id="fno">Quitar filtros</button></div>` : ''}</div></section>
-  <div id="mapa"></div><div class="rutas">${K.map((c, k) => !veC(k) || fr.vd && !ver[k].length ? '' : `<section class="caja"><div class="titc" style="margin:0"><h3><i class="pt" style="background:${COL[k % COL.length]}"></i>${esc(c.ch || 'Sin nombre')} · ${esc(c.pl || 'sin placa')}</h3>${ed && A[k].length > 2 ? `<button class="btn mini" data-o="${k}">Mejor orden</button>` : ''}</div><p class="chico">${nn(A[k].length, 'parada', 'paradas')} · ${nn(c.d.length, 'pedido', 'pedidos')} · ${Math.round(R.km(A[k]))} km · ${A[k].length ? 'regresa ' + Dia.hhmm(X[k].fin) + ' aprox.' : 'sin pedidos'}</p>${A[k].map((s, i) => par(s, i, k, X[k].eta[i], A[k].length)).join('')}</section>`).join('')}
+  ${alts ? '<section class="caja" id="alt" aria-live="polite"></section>' : ''}${vp ? `<div class="aviso inf">Estás viendo la opción ${mira + 1}. Todavía no reemplaza a la que está en uso. <button class="btn mini" id="vno">Volver a la que está en uso</button></div>` : ''}<div id="mapa"></div><div class="rutas">${K.map((c, k) => !veC(k) || fr.vd && !ver[k].length ? '' : `<section class="caja"><div class="titc" style="margin:0"><h3><i class="pt" style="background:${COL[k % COL.length]}"></i>${esc(c.ch || 'Sin nombre')} · ${esc(c.pl || 'sin placa')}</h3>${ed && A[k].length > 2 ? `<button class="btn mini" data-o="${k}">Mejor orden</button>` : ''}</div><p class="chico">${nn(A[k].length, 'parada', 'paradas')} · ${nn(c.d.length, 'pedido', 'pedidos')} · ${Math.round(R.km(A[k]))} km · ${A[k].length ? 'regresa ' + Dia.hhmm(X[k].fin) + ' aprox.' : 'sin pedidos'}</p>${A[k].map((s, i) => par(s, i, k, X[k].eta[i], A[k].length)).join('')}</section>`).join('')}
   ${Pn.some(veS) && !fr.ch ? `<section class="caja"><h3>Quedan pendientes</h3><p class="chico">${nn(pen.length, 'documento', 'documentos')}. Pasan solos al siguiente despacho.</p>${Pn.map((s, i) => par(s, i, -1)).join('')}</section>` : ''}</div>
   <div class="botones"><button class="btn pri" id="sg">Siguiente: enviar</button><span class="chico">Horas y km estimados: salida 7:30, media hora por entrega. No considera el peso de la carga.</span></div>`;
   const y0 = () => { const y = scrollY; cambio(); pinta(); setTimeout(() => scrollTo(0, y), 60); };
@@ -225,7 +270,8 @@ async function paso3() {
   $('z').querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const [k, i, d] = b.dataset.m.split(',').map(Number), S = A[k].slice(); [S[i], S[i + d]] = [S[i + d], S[i]]; K[k].d = suelta(S); y0(); });
   $('z').querySelectorAll('[data-o]').forEach(b => b.onclick = () => { K[b.dataset.o].d = suelta(Dia.ordenar(A[b.dataset.o])); y0(); });
   $('fch').onchange = e => { fr.ch = e.target.value; refiltra(); }; $('fvd').onchange = e => { fr.vd = e.target.value; refiltra(); }; if ($('fno')) $('fno').onclick = () => { fr = { ch: '', vd: '' }; refiltra(); };
-  $('sg').onclick = () => irPaso(4); mapa(A, K, X, veC, veS);
+  $('sg').onclick = () => irPaso(4); $('sg').disabled = vp; if (vp) $('vno').onclick = () => { mira = -1; refiltra(); };
+  if (alts) { pintaAlt(); if (!altVale()) buscarAlt(); } mapa(A, K, X, veC, veS);
 }
 const corto = v => { const t = v.split(' '), n = t.length > 3 ? [t[0], t[2]] : t.slice(0, 2); return n.map(x => x[0] + x.slice(1).toLowerCase()).join(' '); };
 function refiltra() { const y = scrollY, z = $('z'); z.style.minHeight = z.offsetHeight + 'px'; paso3().then(() => { z.style.minHeight = ''; scrollTo(0, y); }); }
@@ -428,6 +474,7 @@ function verGuia() {
 }
 
 (async () => {
+  if (PRUEBA) { document.title = 'PRUEBA: Rutas de Despacho'; $('cab').insertAdjacentHTML('beforebegin', '<div class="aviso inf" style="margin-top:12px"><b>Versión de prueba.</b> Usa los pedidos reales, pero nada de lo que cambies aquí se guarda ni se envía. Al recargar, vuelve todo como estaba.</div>'); }
   if (!V) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso('Abre esta página con el enlace de despacho.', 'mal'); return; }
   const r = await api({ a: 'rutasInicio' }); if (!r.ok) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso(r.error, 'mal'); return; }
   I = r; const a = listos().filter(d => d.e === 'cerrado'); $('pie').textContent = a.length ? `${a.length} días archivados. Último: ${ddmm(a[a.length - 1].f)}.` : 'Aún no hay días archivados.'; if (!I.edita) $('pie').textContent += ' Solo consulta.'; nav(); verDia();

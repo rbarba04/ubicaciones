@@ -132,6 +132,37 @@ function proponer(S, topes) {
   return { rutas: mejor.L, fuera: x.fuera };
 }
 
+// ---- Otras formas de repartir ----
+const ZONAS_JUNTAS = [['SANTA ANITA', 'LA MOLINA']]; // pedido de gerencia: van en el mismo camión
+/** Pares de zonas que deberían ir juntas y quedaron en más de un camión. */
+const separadas = L => ZONAS_JUNTAS.filter(([a, b]) => { const t = z => L.some(r => r.some(s => s.distrito === z)); return t(a) && t(b) && L.filter(r => r.some(s => s.distrito === a || s.distrito === b)).length > 1; });
+/** Reordena los camiones de L para que se parezcan lo más posible a los de B (así cada chofer conserva su zona). */
+function alinear(L, B) {
+  const de = new Map(); B.forEach((r, k) => r.forEach(s => de.set(s, k))); const igual = L.map(r => B.map((_, k) => r.filter(s => de.get(s) === k).length)), sal = Array(B.length), libres = new Set(L.keys()), pend = new Set(B.keys());
+  if (L.length < 7) { let mejor = null; const va = (k, us, t) => { if (k === L.length) { if (!mejor || t > mejor.t) mejor = { t, us }; return; } L.forEach((_, i) => { if (!us.includes(i)) va(k + 1, [...us, i], t + igual[i][k]); }); }; va(0, [], 0); return mejor.us.map(i => L[i]); }
+  while (libres.size) { let b = null; libres.forEach(i => pend.forEach(k => { if (!b || igual[i][k] > b.n) b = { n: igual[i][k], i, k }; })); sal[b.k] = L[b.i]; libres.delete(b.i); pend.delete(b.k); }
+  return sal;
+}
+const distintas = (L, B) => L.reduce((t, r, k) => t + r.filter(s => !B[k].includes(s)).length, 0);
+/** Hasta n formas distintas de repartir las mismas paradas con los mismos criterios, la mejor primero. No bloquea la página; si sigue() da falso, abandona. */
+async function alternativas(S, topes, n = 3, sigue = () => true) {
+  const x = proponer(S, topes), T = x.rutas.flat(), K = topes.length, N0 = T.length, une = new Map(T.map(a => [a, new Map(T.map(b => [b, a === b ? 0 : lazo(a, b)]))])), t0 = Date.now();
+  const valor = L => { let s = L.reduce((t, r) => t + costo(r), 0) + separadas(L).length * 20; L.forEach((r, i) => r.forEach(a => L.slice(i + 1).forEach(q => q.forEach(b => { s += une.get(a).get(b); })))); return s; };
+  const V = [{ L: x.rutas, c: valor(x.rutas) }]; let z = 7; const azar = () => (z = z * 16807 % 2147483647) / 2147483647; // siempre la misma secuencia: el mismo día da las mismas opciones
+  const ang = s => Math.atan2(s.p[0] - R.ALMACEN[0], s.p[1] - R.ALMACEN[1]), O = T.slice().sort((a, b) => ang(a) - ang(b));
+  if (K > 1 && N0 > K) for (let j = 0; j < 60 && Date.now() - t0 < 5000; j++) {
+    if (j % 4 === 0) { await new Promise(r => setTimeout(r)); if (!sigue()) return null; }
+    let L;
+    if (j % 2) { const g = Math.floor(azar() * N0), Q = [...O.slice(g), ...O.slice(0, g)], c = [0, ...Array.from({ length: K - 1 }, (_, i) => Math.round((i + 1) * N0 / K + (azar() - .5) * 4)), N0]; L = topes.map((_, i) => Q.slice(c[i], c[i + 1])); }
+    else { const P = T.map(s => [azar(), s]).sort((a, b) => a[0] - b[0]).map(q => q[1]); L = P.slice(0, K).map(s => [s]); P.slice(K).forEach(s => { L.filter((r, i) => r.length < topes[i]).sort((a, b) => R.dist(a[0].p, s.p) - R.dist(b[0].p, s.p))[0].push(s); }); }
+    if (L.some((r, i) => !r.length || r.length > topes[i])) continue;
+    const q = mejorar(L, topes, une).L; if (q.every(r => r.length)) V.push({ L: q, c: valor(q) });
+  }
+  V.sort((a, b) => a.c - b.c); const min = Math.max(2, Math.round(N0 * .15)), ops = [];
+  for (const v of V) { if (ops.length === n || v.c > V[0].c * 1.15) break; if (ops.every(o => distintas(alinear(v.L, o), o) >= min)) ops.push(ops.length ? alinear(v.L, ops[0]) : v.L); }
+  return { ops, fuera: x.fuera };
+}
+
 // ---- Partes para el grupo ----
 const etiqueta = d => ({ U: d.a ? 'EN RUTA / REPROG' : 'EN RUTA', E: d.a ? 'ENTREGADO / REPROG' : 'ENTREGADO', G: 'REPROGRAMACION', R: 'RECHAZO', X: 'ANULADO', P: d.a ? 'PENDIENTE / REPROG' : 'PENDIENTE', M: 'EMBALADO' }[d.s]) + (d.m && /[GR]/.test(d.s) ? ' - ' + d.m.toUpperCase() : '');
 const VUELTAS = ['', 'PRIMERA', 'SEGUNDA', 'TERCERA'];
@@ -178,6 +209,6 @@ function lienzo(bloques, sello) {
   return c;
 }
 
-const api = { EST, MOTIVOS, estadoDe, diaDeHoja, todos, clave, claveR, arrastre, juntar, docSistema, hora, hhmm, regla, conHorario, simular, costo, ordenar, proponer, etiqueta, corta, cuenta, texto, lienzo, VUELTAS };
+const api = { EST, MOTIVOS, estadoDe, diaDeHoja, todos, clave, claveR, arrastre, juntar, docSistema, hora, hhmm, regla, conHorario, simular, costo, ordenar, proponer, alternativas, alinear, distintas, separadas, etiqueta, corta, cuenta, texto, lienzo, VUELTAS };
 if (typeof module !== 'undefined') module.exports = api; else G.Dia = api;
 })(this);
