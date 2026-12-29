@@ -99,22 +99,37 @@ function ordenar(r) {
   }
   return a;
 }
-/** Reparte entre camiones equilibrando km, horarios y hora de regreso. */
-function proponer(S, topes) {
-  const x = R.armar(S, topes); let L = x.rutas.map(ordenar), C = L.map(costo), m = true, v = 0;
+// Vecinas: paradas a menos de CERCA km. Separarlas en camiones distintos cuesta, más cuanto más juntas están.
+const CERCA = 6, JUNTAS = 1.5;
+const lazo = (a, b) => { const d = R.dist(a.p, b.p); return d < CERCA ? JUNTAS * (1 - d / CERCA) : 0; };
+/** Mejora un reparto moviendo o intercambiando paradas entre camiones. */
+function mejorar(L0, topes, une) {
+  const L = L0.map(ordenar), C = L.map(costo); let m = true, v = 0;
+  const con = (s, r, no) => r.reduce((t, y) => y === s || y === no ? t : t + une.get(s).get(y), 0);
   while (m && v++ < 40) {
     m = false;
     for (const s of L.flat()) {
-      const a = L.findIndex(r => r.includes(s)), A = ordenar(L[a].filter(y => y !== s)), ca = costo(A); let mejor = null;
+      const a = L.findIndex(r => r.includes(s)), A = ordenar(L[a].filter(y => y !== s)), ca = costo(A), sa = con(s, L[a]); let mejor = null;
       for (let b = 0; b < L.length; b++) {
         if (b === a) continue;
-        if (L[b].length < topes[b]) { const q = mejorLugar(L[b], s), g = C[a] + C[b] - ca - q.c; if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A, B: q.r }; }
-        for (const y of L[b]) { const p = mejorLugar(A, y), q = mejorLugar(L[b].filter(z => z !== y), s), g = C[a] + C[b] - p.c - q.c; if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A: p.r, B: q.r }; }
+        if (L[b].length < topes[b]) { const q = mejorLugar(L[b], s), g = C[a] + C[b] - ca - q.c + con(s, L[b]) - sa; if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A, B: q.r }; }
+        for (const y of L[b]) { const p = mejorLugar(A, y), q = mejorLugar(L[b].filter(z => z !== y), s), g = C[a] + C[b] - p.c - q.c + con(s, L[b], y) - sa + con(y, L[a], s) - con(y, L[b]); if (g > 1e-6 && (!mejor || g > mejor.g)) mejor = { g, b, A: p.r, B: q.r }; }
       }
       if (mejor) { L[a] = ordenar(mejor.A); L[mejor.b] = ordenar(mejor.B); C[a] = costo(L[a]); C[mejor.b] = costo(L[mejor.b]); m = true; }
     }
   }
-  return { rutas: L, fuera: x.fuera };
+  let sep = 0; L.forEach((r, i) => r.forEach(s => L.slice(i + 1).forEach(q => { sep += con(s, q); })));
+  return { L, c: C.reduce((a, b) => a + b, 0) + sep };
+}
+/** Reparte entre camiones equilibrando km, horarios, hora de regreso y zonas juntas. Prueba varios arranques y se queda con el mejor. */
+function proponer(S, topes) {
+  const x = R.armar(S, topes), T = x.rutas.flat(), K = topes.length, une = new Map(T.map(a => [a, new Map(T.map(b => [b, a === b ? 0 : lazo(a, b)]))]));
+  const ini = [x.rutas], ang = s => Math.atan2(s.p[0] - R.ALMACEN[0], s.p[1] - R.ALMACEN[1]), O = T.slice().sort((a, b) => ang(a) - ang(b)), n = O.length, tam = Math.ceil(n / K);
+  // Barridos: gajos alrededor del almacén, empezando en distintos puntos.
+  if (K > 1 && n > K && topes.every(t => t >= tam)) for (let j = 0; j < 6; j++) { const g = Math.round(j * tam / 6), Q = [...O.slice(g), ...O.slice(0, g)]; ini.push(topes.map((_, k) => Q.slice(k * tam, (k + 1) * tam))); }
+  const t0 = Date.now(); let mejor = null;
+  for (const L of ini) { if (mejor && Date.now() - t0 > 2500) break; const r = mejorar(L, topes, une); if (!mejor || r.c < mejor.c - 1e-6) mejor = r; }
+  return { rutas: mejor.L, fuera: x.fuera };
 }
 
 // ---- Partes para el grupo ----
