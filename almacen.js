@@ -6,7 +6,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.ch
 const COL = ['#1f63c4', '#c65f00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#007a8f', '#c2307f', '#6b5a00', '#5b6673', '#1c2430'];
 const COPIA = window.PRUEBA ? 'rd-pedidos-prueba' : 'rd-pedidos';
 // Versión de prueba (almacen-prueba.html): lee los datos reales pero ningún cambio sale del navegador.
-const PRUEBA = !!window.PRUEBA, ALTERNATIVAS = PRUEBA, ENSAYO = new Map();
+const PRUEBA = !!window.PRUEBA, ENSAYO = new Map();
 function ensayo(o) {
   if (o.a === 'rutaDia' && ENSAYO.has(o.fecha)) return { ok: true, dia: JSON.parse(ENSAYO.get(o.fecha)) };
   if (o.a === 'rutaGuardar') { const d = { f: o.fecha, e: o.estado || 'borrador', ver: (o.base || 0) + 1, act: hoyL() + ' ' + horaYa(), ...JSON.parse(JSON.stringify(o.dia)) }; Dia.todos(d).forEach((x, i) => { x.u = 'p' + i; }); ENSAYO.set(o.fecha, JSON.stringify(d)); return { ok: true, dia: d }; }
@@ -205,8 +205,8 @@ async function proponer() {
   $('pr').disabled = true; e.innerHTML = '<p class="sub" style="margin-top:12px">Buscando las ubicaciones y armando las rutas…</p>';
   if (!await ubicar(todosP())) { $('pr').disabled = false; e.innerHTML = ''; return; } await new Promise(r => setTimeout(r, 30));
   const L = todosP().filter(d => d.s !== 'M' && d.s !== 'X' && d.s !== 'E'), re = todosP().filter(d => !L.includes(d)), S = paradas(L); if (!S.length) { $('pr').disabled = false; return mal('No hay pedidos para repartir.'); }
-  const tp = topesDe(S, K), y = ALTERNATIVAS && await Dia.alternativas(S, tp), x = y ? { rutas: y.ops[0], fuera: y.fuera } : Dia.proponer(S, tp); cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
-  alt = y ? { ch: n.join(), docs: new Set(enCam()), ops: y.ops.map(o => o.map(suelta)) } : null; mira = -1;
+  const tp = topesDe(S, K), y = await Dia.alternativas(S, tp), x = { rutas: y.ops[0], fuera: y.fuera }; cams.forEach(c => { c.d = []; }); K.forEach((c, i) => { c.d = suelta(x.rutas[i]); c.d.forEach(d => { d.s = 'U'; }); }); pen = [...suelta(x.fuera), ...re]; pen.forEach(d => { if (d.s === 'U') d.s = 'P'; });
+  alt = { ch: n.join(), docs: new Set(enCam()), ops: y.ops.map(o => o.map(suelta)) }; mira = -1;
   sucio = true; if (await guardar()) { paso = 3; aviso(''); pinta(); scrollTo(0, 0); } else pinta();
 }
 
@@ -248,7 +248,7 @@ function pintaAlt() {
 // ---- Paso 3: rutas ----
 async function paso3() {
   $('z').innerHTML = '<p class="sub">Preparando el mapa…</p>'; const yo = carga; if (!await ubicar(todosP())) { $('z').innerHTML = ''; return; } if (yo !== carga || paso !== 3 || vista !== 'dia') return;
-  const alts = ALTERNATIVAS && edita() && !marcados() && conCarga().length > 1; if (!alts || mira >= 0 && !altVale()) mira = -1; const vp = mira >= 0; // vista previa de una opción: no se edita
+  const alts = edita() && !marcados() && conCarga().length > 1; if (!alts || mira >= 0 && !altVale()) mira = -1; const vp = mira >= 0; // vista previa de una opción: no se edita
   const ed = edita() && !vp, CC = conCarga(), K = cams.filter(c => c.va || c.d.length).map(c => vp ? { ...c, d: alt.ops[mira][CC.indexOf(c)] || [] } : c), A = K.map(c => paradas(c.d)), X = A.map(Dia.simular), Pn = paradas(pen), E = A.flat();
   const ap = E.filter(s => s.tipo === 'zona' || s.tipo === 'nada').length, tarde = X.reduce((a, x) => a + x.eta.filter(q => q.tarde).length, 0), dn = E.filter(s => s.diaNo).length;
   const eti = (s, q) => [s.docs.length > 1 && `<span class="et i">${s.docs.length} pedidos</span>`, s.arrastre && '<span class="et">Reprogramado</span>', s.fuera && `<span class="et a">Fuera de día${s.toca.length ? ': le toca ' + s.toca.map(i => R.DIAS[i]).join(' o ') : ''}</span>`, s.tipo === 'zona' && '<span class="et a">Ubicación aproximada</span>', s.tipo === 'nada' && '<span class="et r">Distrito no reconocido</span>', s.diaNo && '<span class="et r">No recibe este día</span>', (s.desde != null || s.hasta != null) && `<span class="et ${q && q.tarde ? 'r' : 'i'}">Recibe ${s.desde != null ? 'desde ' + Dia.hhmm(s.desde) : ''}${s.hasta != null ? ' hasta ' + Dia.hhmm(s.hasta) : ''}</span>`].filter(Boolean).join('');
@@ -468,7 +468,7 @@ function verHor() {
 // ================= Guía =================
 function verGuia() {
   titulo('Paso a paso');
-  m.innerHTML = `<section class="caja"><h2>La tarde anterior</h2><ol class="guia"><li><b>Pedidos.</b> Exporta del sistema los reportes de despacho y súbelos juntos, sin modificarlos. Lo que quedó pendiente o reprogramado ya aparece solo.</li><li><b>Camiones.</b> Elige en las listas el chofer, el camión y los auxiliares de cada unidad que sale. Luego toca "Proponer rutas".</li><li><b>Rutas.</b> Revisa el mapa y los avisos. Puedes filtrar por chofer o vendedor, pasar una parada a otro camión, cambiar el orden o dejarla pendiente. Se guarda solo.</li><li><b>Enviar.</b> Publica para los choferes e imprime las hojas para la carga de la noche.</li></ol></section>
+  m.innerHTML = `<section class="caja"><h2>La tarde anterior</h2><ol class="guia"><li><b>Pedidos.</b> Exporta del sistema los reportes de despacho y súbelos juntos, sin modificarlos. Lo que quedó pendiente o reprogramado ya aparece solo.</li><li><b>Camiones.</b> Elige en las listas el chofer, el camión y los auxiliares de cada unidad que sale. Luego toca "Proponer rutas".</li><li><b>Rutas.</b> Compara hasta 3 formas de repartir: toca una para verla en el mapa y, si te conviene, "Usar la opción". Revisa los avisos. Puedes filtrar por chofer o vendedor, pasar una parada a otro camión, cambiar el orden o dejarla pendiente. Se guarda solo.</li><li><b>Enviar.</b> Publica para los choferes e imprime las hojas para la carga de la noche.</li></ol></section>
   <section class="caja"><h2>El día del despacho</h2><ol class="guia"><li><b>En la mañana,</b> en Enviar, copia la imagen y el texto de la programación y pégalos en el grupo.</li><li><b>Durante el día,</b> en Avance y cierre, marca cada documento según avisen los choferes. En lo que no se entregó, elige el motivo.</li><li><b>Para el avance,</b> copia la imagen y el texto del parte. Llevan la hora y los estados de ese momento.</li><li><b>Al terminar,</b> cambia el parte a "Cierre", envíalo al grupo y toca "Cerrar y archivar".</li></ol></section>
   <section class="caja"><h2>Para tener en cuenta</h2><ol class="guia"><li>Varias personas pueden marcar el avance a la vez. Si dos cambian las rutas al mismo tiempo, la página avisa y muestra la última versión.</li><li>Un día cerrado se puede reabrir para corregirlo.</li><li>El enlace de esta página es la llave de acceso: no lo compartas en el grupo.</li></ol></section>`;
 }
