@@ -16,6 +16,7 @@
 <script defer src="maplibre-gl.js"></script>
 <script defer src="leaflet-maplibre-gl.js"></script>
 <script src="negocios.js?v=1"></script>
+<script src="fotos.js?v=1"></script>
 <script defer src="fondo.js?v=4"></script>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#1c2430;--muted:#5b6673;--line:#e1e5ea;--rojo:#c23b2f;--ambar:#9a6500;--verde:#1f7d4b;--azul:#1f63c4}
@@ -58,7 +59,7 @@ const V = h.get('v') || '', C = h.get('c') || '';
 const PREC_MAX = 150;
 const m = document.getElementById('m');
 const COLA = 'ubi_cola_' + V, CACHE = 'ubi_lista_' + V;
-let D = null, tab = 'falta', q = '', actual = null, tope = 40, msgLista = '';
+let D = null, tab = 'falta', q = '', actual = null, tope = 40, msgLista = '', act = '';
 const TXT = { falta: 'Falta ubicación', confirmar: 'Por confirmar', listo: 'Lista' };
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -66,6 +67,9 @@ const norm = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toL
 const uid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const poner = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+
+/** Anota en la última lista descargada lo que el servicio ya aceptó, para que al volver a abrir no salga lo anterior. */
+const enCache = (id, x) => { const c = leer(CACHE, null), p = c && c.puntos && c.puntos.find(p => p.id === id); if (p) { Object.assign(p, x); poner(CACHE, c); } };
 
 async function api(o, ms) {
   const ct = new AbortController(), t = setTimeout(() => ct.abort(), ms || 30000);
@@ -154,12 +158,13 @@ function pinMapa(u, gps, ref) {
 /* ---------- Cola: lo guardado sin señal se envía después ---------- */
 let enviando = false;
 async function vaciarCola() {
-  if (enviando || !V) return; enviando = true;
+  if (enviando || !V) return; enviando = true; let cambio = false;
   try {
     for (const it of leer(COLA, [])) {
       let r; try { r = await api(Object.assign({ a: 'guardar', v: V }, it)); } catch (e) { break; }
       if (!r.ok && r.reintentar) break;
       poner(COLA, leer(COLA, []).filter(x => x.uid !== it.uid));
+      cambio = true; if (r.ok) enCache(it.id, { estado: 'listo', ap: false, az: false, lat: it.lat, lng: it.lng });
       if (!r.ok) {
         const p = D && D.puntos.find(x => x.id === it.id);
         if (p && p.antes) Object.assign(p, p.antes);
@@ -167,7 +172,7 @@ async function vaciarCola() {
       }
     }
   } finally { enviando = false; }
-  if (D && D.puntos && !actual && (document.activeElement || {}).id !== 'q') lista();
+  if (cambio && D && D.puntos && !actual && (document.activeElement || {}).id !== 'q') lista();
 }
 window.addEventListener('online', () => { vaciarCola(); vaciarFotos(); });
 
@@ -201,9 +206,10 @@ async function vaciarFotos() {
       if (!r.ok && r.reintentar) break;
       const ahora = await bd('readonly', s => s.get(it.id)); // pudo cambiarla mientras se enviaba
       if (ahora && ahora.uid === it.uid) await bd('readwrite', s => s.delete(it.id));
+      if (r.ok) { enCache(it.id, { ft: it.uid }); await Fotos.poner(it.id, it.uid, it.foto); }
       const p = D && D.puntos && D.puntos.find(x => x.id === it.id);
       if (!p || (ahora && ahora.uid !== it.uid)) continue;
-      p.pend = false; if (r.ok) p.ft = true; else p.foto = '';
+      p.pend = false; if (r.ok) p.ft = it.uid; else p.foto = '';
       if (actual === p) foto(p, r.ok ? '' : r.error);
     }
   } catch (e) { console.warn('Fotos:', e); } finally { subiendo = false; }
@@ -215,18 +221,23 @@ function foto(p, msg) {
     dos = '<div class="dos">' + bot('Tomar foto', true) + bot('Elegir de galería') + '</div>'; if (!d) return;
   d.innerHTML = (p.foto || p.ft ? `<div class="caja"><div class="foto"><img alt="Foto del local"${p.foto ? ` src="${esc(p.foto)}"` : ''}><div><b>Foto del local</b><br><span class="sub">${p.pend ? 'Por enviar: se envía sola cuando haya internet.' : 'Guardada. Para cambiarla, elige otra:'}</span></div></div>${dos}</div>`
     : '<div class="caja"><b>📷 Agregar foto del local</b> <span class="sub">(opcional)</span>' + dos + '</div>') + (msg ? `<div class="aviso mal">${esc(msg)}</div>` : '');
-  if (p.ft && !p.foto) api({ a: 'verFoto', v: V, id: p.id }).then(r => { if (!r.ok || p.foto) return; p.foto = r.foto; const i = d.querySelector('img'); if (i && actual === p) i.src = r.foto; }).catch(() => {});
+  if (p.ft && !p.foto) (async () => {
+    const s = p.ft; let x = await Fotos.ver(p.id, s);
+    if (!x) { const r = await api({ a: 'verFoto', v: V, id: p.id }); if (!r.ok) return; x = r.foto; Fotos.poner(p.id, s, x); }
+    if (p.foto || p.ft !== s) return;
+    p.foto = x; const i = d.querySelector('img'); if (i && actual === p) i.src = x;
+  })().catch(() => {});
   d.querySelectorAll('input').forEach(i => i.onchange = async e => {
     const f = e.target.files[0]; if (!f) return; e.target.previousSibling.textContent = 'Preparando…';
     let x; try { x = await achicar(f); } catch (er) { if (actual === p) foto(p, 'Esa foto no se puede leer. Toma otra.'); return; }
     const it = { id: p.id, foto: x, uid: uid() };
     try { await bd('readwrite', s => s.put(it)); }
     catch (er) { // sin base en el celular (modo incógnito): se envía de frente
-      try { const r = await api(Object.assign({ a: 'foto', v: V }, it), 90000); if (!r.ok) throw r; p.foto = x; p.ft = true; if (actual === p) foto(p); }
+      try { const r = await api(Object.assign({ a: 'foto', v: V }, it), 90000); if (!r.ok) throw r; p.foto = x; p.ft = it.uid; p.toc = true; if (actual === p) foto(p); }
       catch (e2) { if (actual === p) foto(p, 'No se pudo guardar la foto. Intenta de nuevo con internet.'); }
       return;
     }
-    p.foto = x; p.pend = true; if (actual === p) foto(p); vaciarFotos();
+    p.foto = x; p.pend = p.toc = true; if (actual === p) foto(p); vaciarFotos();
   });
 }
 async function fotosPendientes() {
@@ -237,7 +248,7 @@ async function fotosPendientes() {
 function aplicarCola() {
   for (const it of leer(COLA, [])) {
     const p = D.puntos.find(x => x.id === it.id);
-    if (p) Object.assign(p, { antes: { estado: p.estado, ap: p.ap, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, lat: it.lat, lng: it.lng });
+    if (p) Object.assign(p, { antes: { estado: p.estado, ap: p.ap, az: p.az, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, az: false, lat: it.lat, lng: it.lng });
   }
 }
 
@@ -246,7 +257,7 @@ function lista() {
   actual = null;
   const n = { falta: 0, confirmar: 0, listo: 0 }; D.puntos.forEach(p => n[p.estado]++);
   const tot = D.puntos.length, cola = leer(COLA, []).length;
-  m.innerHTML = `<h1>Ubicaciones de mis clientes</h1><p class="sub">${esc(D.vendedor)} · ${n.listo} de ${tot} listas</p>
+  m.innerHTML = `<h1>Ubicaciones de mis clientes</h1><p class="sub">${esc(D.vendedor)} · ${n.listo} de ${tot} listas<span id="act">${act}</span></p>
   <div class="barra"><i style="width:${tot ? n.listo / tot * 100 : 0}%"></i></div>
   ${cola ? `<div class="aviso">${cola} por enviar. Se enviarán solas cuando haya internet.</div>` : ''}
   ${msgLista ? `<div class="aviso mal">${esc(msgLista)}</div>` : ''}
@@ -320,7 +331,7 @@ function revisar(p, u, metodo) {
 function guardar(p, u, metodo) {
   const it = { id: p.id, lat: u.lat, lng: u.lng, prec: u.prec, metodo, uid: uid() };
   if (!poner(COLA, leer(COLA, []).filter(x => x.id !== p.id).concat(it))) return ficha(p, 'El celular no deja guardar datos. Abre la página fuera del modo incógnito.');
-  Object.assign(p, { antes: { estado: p.estado, ap: p.ap, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, lat: u.lat, lng: u.lng });
+  Object.assign(p, { antes: { estado: p.estado, ap: p.ap, az: p.az, lat: p.lat, lng: p.lng }, estado: 'listo', ap: false, az: false, toc: true, lat: u.lat, lng: u.lng });
   history.back(); // vuelve a la lista
   vaciarCola();
 }
@@ -364,20 +375,26 @@ function gerencia() {
 }
 const error = t => { m.innerHTML = `<div class="aviso mal">${esc(t)}</div><button class="btn">Intentar de nuevo</button>`; m.querySelector('button').onclick = () => location.reload(); };
 
+/** Pasa a la lista en pantalla lo que llegó del servicio, sin pisar lo que el vendedor cambió mientras tanto. */
+function unir(r) {
+  const M = new Map(D.puntos.map(p => [p.id, p])); D.vendedor = r.vendedor;
+  D.puntos = r.puntos.map(n => { const p = M.get(n.id); if (!p) return n; if (p.toc) return p; if (p.ft !== n.ft && !p.pend) p.foto = ''; delete p.antes; return Object.assign(p, n); });
+}
 (async () => {
   if (!V && !C) return error('Abre esta página con el enlace personal que te enviaron por WhatsApp.');
-  try {
-    if (C) return await vistaCliente();
-    const r = await api({ a: 'lista', v: V });
-    if (!r.ok) { if (!r.reintentar) try { localStorage.removeItem(CACHE); } catch (e) {} return error(r.error); }
-    D = r; if (r.gerencia) return gerencia();
-    poner(CACHE, r);
-  } catch (e) {
-    D = V ? leer(CACHE, null) : null;
-    if (!D) return error('No hay conexión a internet.');
-    msgLista = 'Sin internet: ves la última lista descargada.';
-  }
-  aplicarCola(); await fotosPendientes(); lista(); vaciarCola(); vaciarFotos();
+  if (C) { try { return await vistaCliente(); } catch (e) { return error('No hay conexión a internet.'); } }
+  // Abre al instante con la última lista descargada y la actualiza por detrás: el servicio tarda unos segundos.
+  D = leer(CACHE, null); if (D && !D.puntos) D = null;
+  if (D) { aplicarCola(); await fotosPendientes(); act = ' · Actualizando…'; lista(); }
+  let r = null; try { r = await api({ a: 'lista', v: V }); } catch (e) { /* sin internet */ }
+  if (r && !r.ok && !r.reintentar) { try { localStorage.removeItem(CACHE); } catch (e) {} Fotos.borrar(); D = null; return error(r.error); }
+  if (r && r.gerencia) { D = r; return gerencia(); }
+  if (r && r.ok) { poner(CACHE, r); if (D) unir(r); else D = r; aplicarCola(); await fotosPendientes(); }
+  else if (!D) return error(r ? r.error : 'No hay conexión a internet.');
+  else msgLista = r ? 'No se pudo actualizar: ves la última lista descargada.' : 'Sin internet: ves la última lista descargada.';
+  act = '';
+  if (!actual) { if ((document.activeElement || {}).id === 'q') { m.querySelector('#act').textContent = ''; filas(); } else lista(); }
+  vaciarCola(); vaciarFotos();
 })();
 </script>
 </body>
