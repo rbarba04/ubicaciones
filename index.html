@@ -42,7 +42,7 @@ iframe{width:100%;height:260px;border:1px solid var(--line);border-radius:12px;m
 .mapa>.pin{position:absolute;left:50%;top:50%;width:38px;height:50px;margin:-49px 0 0 -19px;z-index:500;pointer-events:none;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .dos{display:flex;gap:8px}.dos .btn{min-height:46px;padding:10px 6px;font-size:14px}
 .volver{background:none;border:0;font:600 16px system-ui;color:var(--azul);padding:10px 0;min-height:44px}
-.foto{display:flex;align-items:center;gap:12px;padding:12px}.foto img{width:92px;height:92px;object-fit:cover;border-radius:10px;flex:none;background:var(--line)}.foto div{flex:1;min-width:0}.foto .btn{margin-top:8px;min-height:46px;padding:10px}
+.foto{display:flex;align-items:center;gap:12px}.foto img{width:92px;height:92px;object-fit:cover;border-radius:10px;flex:none;background:var(--line)}.foto div{flex:1;min-width:0}
 label.btn{position:relative;cursor:pointer}label.btn:focus-within{outline:3px solid #8db7f2;outline-offset:2px}label.btn input{position:absolute;opacity:0;width:1px;height:1px}
 table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card)}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}td:first-child,th:first-child{text-align:left}
 </style>
@@ -210,12 +210,14 @@ async function vaciarFotos() {
 }
 const fotoHTML = '<div id="ft"></div>';
 function foto(p, msg) {
-  const d = m.querySelector('#ft'), bot = t => `<label class="btn"><span>${t}</span><input type="file" accept="image/*" capture="environment"></label>`; if (!d) return;
-  d.innerHTML = (p.foto || p.ft ? `<div class="caja foto"><img alt="Foto del local"${p.foto ? ` src="${esc(p.foto)}"` : ''}><div><b>Foto del local</b><br><span class="sub">${p.pend ? 'Por enviar: se envía sola cuando haya internet.' : 'Guardada'}</span>${bot('Cambiar foto')}</div></div>`
-    : bot('📷 Agregar foto del local (opcional)')) + (msg ? `<div class="aviso mal">${esc(msg)}</div>` : '');
+  const d = m.querySelector('#ft'), bot = (t, c) => `<label class="btn"><span>${t}</span><input type="file" accept="image/*"${c ? ' capture="environment"' : ''}></label>`,
+    // Dos botones: con "capture" el celular abre solo la cámara; sin eso, deja elegir una foto ya tomada.
+    dos = '<div class="dos">' + bot('Tomar foto', true) + bot('Elegir de galería') + '</div>'; if (!d) return;
+  d.innerHTML = (p.foto || p.ft ? `<div class="caja"><div class="foto"><img alt="Foto del local"${p.foto ? ` src="${esc(p.foto)}"` : ''}><div><b>Foto del local</b><br><span class="sub">${p.pend ? 'Por enviar: se envía sola cuando haya internet.' : 'Guardada. Para cambiarla, elige otra:'}</span></div></div>${dos}</div>`
+    : '<div class="caja"><b>📷 Agregar foto del local</b> <span class="sub">(opcional)</span>' + dos + '</div>') + (msg ? `<div class="aviso mal">${esc(msg)}</div>` : '');
   if (p.ft && !p.foto) api({ a: 'verFoto', v: V, id: p.id }).then(r => { if (!r.ok || p.foto) return; p.foto = r.foto; const i = d.querySelector('img'); if (i && actual === p) i.src = r.foto; }).catch(() => {});
-  d.querySelector('input').onchange = async e => {
-    const f = e.target.files[0]; if (!f) return; d.querySelector('label span').textContent = 'Preparando foto…';
+  d.querySelectorAll('input').forEach(i => i.onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; e.target.previousSibling.textContent = 'Preparando…';
     let x; try { x = await achicar(f); } catch (er) { if (actual === p) foto(p, 'Esa foto no se puede leer. Toma otra.'); return; }
     const it = { id: p.id, foto: x, uid: uid() };
     try { await bd('readwrite', s => s.put(it)); }
@@ -225,7 +227,7 @@ function foto(p, msg) {
       return;
     }
     p.foto = x; p.pend = true; if (actual === p) foto(p); vaciarFotos();
-  };
+  });
 }
 async function fotosPendientes() {
   try { for (const it of await bd('readonly', s => s.getAll())) { const p = D.puntos.find(x => x.id === it.id); if (p) Object.assign(p, { foto: it.foto, pend: true }); } } catch (e) { /* sin base: no hay pendientes */ }
