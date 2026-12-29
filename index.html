@@ -42,6 +42,8 @@ iframe{width:100%;height:260px;border:1px solid var(--line);border-radius:12px;m
 .mapa>.pin{position:absolute;left:50%;top:50%;width:38px;height:50px;margin:-49px 0 0 -19px;z-index:500;pointer-events:none;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .dos{display:flex;gap:8px}.dos .btn{min-height:46px;padding:10px 6px;font-size:14px}
 .volver{background:none;border:0;font:600 16px system-ui;color:var(--azul);padding:10px 0;min-height:44px}
+.foto{display:flex;align-items:center;gap:12px;padding:12px}.foto img{width:92px;height:92px;object-fit:cover;border-radius:10px;flex:none;background:var(--line)}.foto div{flex:1;min-width:0}.foto .btn{margin-top:8px;min-height:46px;padding:10px}
+label.btn{position:relative;cursor:pointer}label.btn:focus-within{outline:3px solid #8db7f2;outline-offset:2px}label.btn input{position:absolute;opacity:0;width:1px;height:1px}
 table{width:100%;border-collapse:collapse;font-size:14px;background:var(--card)}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}td:first-child,th:first-child{text-align:left}
 </style>
 </head>
@@ -65,8 +67,8 @@ const uid = () => Date.now().toString(36) + '-' + Math.random().toString(36).sli
 const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const poner = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 
-async function api(o) {
-  const ct = new AbortController(), t = setTimeout(() => ct.abort(), 30000);
+async function api(o, ms) {
+  const ct = new AbortController(), t = setTimeout(() => ct.abort(), ms || 30000);
   try {
     const r = await fetch(API, { method: 'POST', body: JSON.stringify(o), signal: ct.signal });
     if (!r.ok) throw new Error('red');
@@ -167,7 +169,67 @@ async function vaciarCola() {
   } finally { enviando = false; }
   if (D && D.puntos && !actual && (document.activeElement || {}).id !== 'q') lista();
 }
-window.addEventListener('online', vaciarCola);
+window.addEventListener('online', () => { vaciarCola(); vaciarFotos(); });
+
+/* ---------- Foto del local: opcional, va aparte y nunca frena guardar la ubicación ---------- */
+// Las fotos esperan en la base del celular (localStorage es muy chico para imágenes).
+const bd = (modo, f) => new Promise((ok, mal) => {
+  const a = indexedDB.open('ubi_fotos_' + V, 1);
+  a.onupgradeneeded = () => a.result.createObjectStore('f', { keyPath: 'id' }); a.onerror = () => mal(a.error);
+  a.onsuccess = () => { const t = a.result.transaction('f', modo), r = f(t.objectStore('f')); t.oncomplete = () => { a.result.close(); ok(r.result); }; t.onerror = t.onabort = () => { a.result.close(); mal(t.error); }; };
+});
+/** Achica la foto antes de enviarla: de varios MB a unos 200 KB. Al redibujarla se pierden también sus datos ocultos. */
+function achicar(f) {
+  return new Promise((ok, mal) => {
+    const i = new Image(), u = URL.createObjectURL(f), fin = () => URL.revokeObjectURL(u);
+    i.onerror = () => { fin(); mal(new Error('foto')); };
+    i.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(i.naturalWidth * k); c.height = Math.round(i.naturalHeight * k); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); fin();
+      const x = c.toDataURL('image/jpeg', .72); x.length > 1000 ? ok(x) : mal(new Error('foto'));
+    };
+    i.src = u;
+  });
+}
+let subiendo = false;
+async function vaciarFotos() {
+  if (subiendo || !V) return; subiendo = true;
+  try {
+    for (;;) {
+      const it = (await bd('readonly', s => s.getAll()))[0]; if (!it) break;
+      let r; try { r = await api({ a: 'foto', v: V, id: it.id, foto: it.foto, uid: it.uid }, 90000); } catch (e) { break; }
+      if (!r.ok && r.reintentar) break;
+      const ahora = await bd('readonly', s => s.get(it.id)); // pudo cambiarla mientras se enviaba
+      if (ahora && ahora.uid === it.uid) await bd('readwrite', s => s.delete(it.id));
+      const p = D && D.puntos && D.puntos.find(x => x.id === it.id);
+      if (!p || (ahora && ahora.uid !== it.uid)) continue;
+      p.pend = false; if (r.ok) p.ft = true; else p.foto = '';
+      if (actual === p) foto(p, r.ok ? '' : r.error);
+    }
+  } catch (e) { console.warn('Fotos:', e); } finally { subiendo = false; }
+}
+const fotoHTML = '<div id="ft"></div>';
+function foto(p, msg) {
+  const d = m.querySelector('#ft'), bot = t => `<label class="btn"><span>${t}</span><input type="file" accept="image/*" capture="environment"></label>`; if (!d) return;
+  d.innerHTML = (p.foto || p.ft ? `<div class="caja foto"><img alt="Foto del local"${p.foto ? ` src="${esc(p.foto)}"` : ''}><div><b>Foto del local</b><br><span class="sub">${p.pend ? 'Por enviar: se envía sola cuando haya internet.' : 'Guardada'}</span>${bot('Cambiar foto')}</div></div>`
+    : bot('📷 Agregar foto del local (opcional)')) + (msg ? `<div class="aviso mal">${esc(msg)}</div>` : '');
+  if (p.ft && !p.foto) api({ a: 'verFoto', v: V, id: p.id }).then(r => { if (!r.ok || p.foto) return; p.foto = r.foto; const i = d.querySelector('img'); if (i && actual === p) i.src = r.foto; }).catch(() => {});
+  d.querySelector('input').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; d.querySelector('label span').textContent = 'Preparando foto…';
+    let x; try { x = await achicar(f); } catch (er) { if (actual === p) foto(p, 'Esa foto no se puede leer. Toma otra.'); return; }
+    const it = { id: p.id, foto: x, uid: uid() };
+    try { await bd('readwrite', s => s.put(it)); }
+    catch (er) { // sin base en el celular (modo incógnito): se envía de frente
+      try { const r = await api(Object.assign({ a: 'foto', v: V }, it), 90000); if (!r.ok) throw r; p.foto = x; p.ft = true; if (actual === p) foto(p); }
+      catch (e2) { if (actual === p) foto(p, 'No se pudo guardar la foto. Intenta de nuevo con internet.'); }
+      return;
+    }
+    p.foto = x; p.pend = true; if (actual === p) foto(p); vaciarFotos();
+  };
+}
+async function fotosPendientes() {
+  try { for (const it of await bd('readonly', s => s.getAll())) { const p = D.puntos.find(x => x.id === it.id); if (p) Object.assign(p, { foto: it.foto, pend: true }); } } catch (e) { /* sin base: no hay pendientes */ }
+}
 
 /* ---------- Vendedor ---------- */
 function aplicarCola() {
@@ -198,7 +260,7 @@ function filas() {
   const w = norm(q).split(/\s+/).filter(Boolean), l = m.querySelector('#l');
   // Al buscar se mira en las tres pestañas.
   const r = D.puntos.filter(p => w.length ? w.every(x => norm(p.cliente + ' ' + p.dir + ' ' + p.dist).includes(x)) : p.estado === tab);
-  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.az ? 'Aproximado, solo la zona: mover a la puerta' : p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}</span></button>`).join('')
+  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.az ? 'Aproximado, solo la zona: mover a la puerta' : p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}${p.foto || p.ft ? ' · Con foto' : ''}</span></button>`).join('')
     || `<div class="caja">${w.length ? 'No hay clientes con ese nombre o dirección.' : tab === 'listo' ? 'Aún no hay ubicaciones guardadas.' : 'No queda ninguno aquí.'}</div>`;
   if (r.length > tope) { l.insertAdjacentHTML('beforeend', `<button class="btn">Ver más (${r.length - tope})</button>`); l.lastChild.onclick = () => { tope += 40; filas(); }; }
   l.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { history.pushState({ f: 1 }, ''); ficha(D.puntos.find(p => p.id === b.dataset.id)); });
@@ -218,8 +280,9 @@ function ficha(p, msg) {
   ${p.estado === 'falta' || p.ap ? '' : '<button class="btn" id="aj">Mover el pin a la puerta</button>'}
   <button class="btn ${p.estado === 'falta' ? 'pri' : ''}" id="g">${p.estado === 'falta' ? 'Estoy en el local: tomar ubicación' : 'Estoy en el local: tomar de nuevo'}</button>
   ${p.estado === 'listo' ? '' : `<a class="btn wa" target="_blank" rel="noopener" href="${esc(wa)}">Pedir ubicación por WhatsApp</a>`}
+  ${p.estado === 'falta' ? '' : fotoHTML}
   <div class="caja"><label for="pg">¿El cliente te mandó un link de Google Maps?</label><input type="text" id="pg" placeholder="Pégalo aquí" style="margin-top:8px"><button class="btn" id="bp">Ver en el mapa</button></div>`;
-  m.querySelector('.volver').onclick = () => history.back();
+  m.querySelector('.volver').onclick = () => history.back(); foto(p);
   m.querySelector('#g').onclick = async e => {
     const b = e.target; b.disabled = true; b.textContent = 'Buscando señal GPS…';
     try { const u = await gps(x => { b.textContent = 'Mejorando señal… ' + x + ' m'; }); if (actual === p) revisar(p, u, 'GPS'); }
@@ -243,8 +306,10 @@ function revisar(p, u, metodo) {
   scrollTo(0, 0);
   m.innerHTML = `<button class="volver">‹ Cancelar</button><h1>Marca la puerta de entrega</h1><p class="sub">${esc(p.cliente)} · ${esc(p.dir)}</p>
   ${pinHTML(metodo === 'GPS')}
+  ${fotoHTML}
   <button class="btn pri" id="ok">Guardar ubicación</button><button class="btn" id="no">${metodo === 'GPS' ? 'Tomar el GPS de nuevo' : 'Volver sin guardar'}</button>`;
   m.querySelector('.volver').onclick = m.querySelector('#no').onclick = () => ficha(p);
+  foto(p);
   const punto = pinMapa(u, metodo === 'GPS', p.estado !== 'falta' && !p.ap && metodo !== 'AJUSTADO' ? p : null);
   // Se guarda de dónde partió el pin: con GPS cuenta como "en el local", salvo que lo lleven a más de 150 m.
   m.querySelector('#ok').onclick = () => { const r = punto(); guardar(p, { lat: r.pos.lat, lng: r.pos.lng, prec: u.prec }, !r.movido || metodo === 'AJUSTADO' ? metodo : metodo === 'GPS' && r.d > 150 ? 'AJUSTADO LEJOS' : metodo + ' AJUSTADO'); };
@@ -310,7 +375,7 @@ const error = t => { m.innerHTML = `<div class="aviso mal">${esc(t)}</div><butto
     if (!D) return error('No hay conexión a internet.');
     msgLista = 'Sin internet: ves la última lista descargada.';
   }
-  aplicarCola(); lista(); vaciarCola();
+  aplicarCola(); await fotosPendientes(); lista(); vaciarCola(); vaciarFotos();
 })();
 </script>
 </body>

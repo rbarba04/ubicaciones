@@ -52,6 +52,7 @@ dialog{border:0;border-radius:14px;padding:16px;width:min(640px,94vw);max-height
 .pan label{display:flex;align-items:center;gap:8px;margin:0;padding:7px 8px;font-weight:400;border-radius:8px;cursor:pointer}.pan label:hover,.pan [role=option]:hover,.pan [aria-selected=true]{background:#e8eff8}.pan label input{width:18px;height:18px;margin:0;flex:none;padding:0}.pan label span{margin-left:auto;padding-left:12px;color:#5b6673}
 .pan [role=option]{padding:7px 8px;border-radius:8px;cursor:pointer}.pan [role=option] small{display:block;color:#5b6673;font-size:12.5px}.pan mark{background:#ffe89a;color:inherit;border-radius:2px}.pan p{margin:6px 8px;color:#5b6673}
 @media(max-width:899px){.fil{position:relative}.mul{position:static}.mul>button{position:relative}.pan,.pan.der{left:0;right:0;top:auto;margin-top:4px;width:auto;max-width:none}}
+.fl{display:block;width:100%;height:170px;padding:0;border:0;border-radius:8px;margin-top:8px;background:#e1e5ea;overflow:hidden;cursor:zoom-in}.fl img{display:block;width:100%;height:100%;object-fit:cover}.fl img:not([src]){visibility:hidden}
 </style>
 </head>
 <body>
@@ -147,6 +148,12 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = o[(i + (e.key === 'ArrowDown' ? 1 : i < 0 ? 0 : -1) + o.length) % o.length]; if (i >= 0) o[i].setAttribute('aria-selected', false); n.setAttribute('aria-selected', true); n.scrollIntoView({ block: 'nearest' }); $('q').setAttribute('aria-activedescendant', n.id); }
   };
   const mp = L.map('mp', { preferCanvas: true }).setView([-12.06, -77.03], 11); mp.attributionControl.setPrefix(false);
+  // Las fotos se piden recién al abrir la ficha del cliente.
+  const FOT = {};
+  mp.on('popupopen', ev => ev.popup.getElement().querySelectorAll('.fl').forEach(async b => {
+    const id = b.dataset.f, i = b.firstChild; b.onclick = () => { if (i.src) { $('dg').innerHTML = '<img alt="Foto del local" style="display:block;max-width:100%;max-height:75vh;margin:0 auto 12px;border-radius:8px"><button class="btn pri" type="button">Cerrar</button>'; $('dg').firstChild.src = i.src; $('dg').lastChild.onclick = () => $('dg').close(); $('dg').showModal(); } };
+    try { const r = FOT[id] || await api({ a: 'verFoto', v: V, id }); if (!r.ok) throw r; FOT[id] = r; i.src = r.foto; } catch (e) { b.outerHTML = '<p class="sub">No se pudo cargar la foto.</p>'; }
+  }));
   negociosMapa(mp, '#5b6673', true);
   fondoMapa(mp);
   pantallaCompleta(mp, m);
@@ -247,7 +254,7 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
       if (a.length === 1) L.circleMarker(en, { radius: rd + 2, stroke: false, fillColor: '#1c2430', fillOpacity: .75, interactive: false }).addTo(g);
       const mk = a.length > 1 ? L.marker(en, { alt: a.length + ' clientes', icon: L.divIcon({ className: 'num', html: `<span style="width:${lado}px;height:${lado}px;background:${cf};color:${osc ? '#1c2430' : '#fff'}">${a.length}</span>`, iconSize: [lado, lado] }) })
         : L.circleMarker(en, { radius: rd, color: '#fff', weight: 2, fillColor: cf, fillOpacity: 1 });
-      mk.addTo(g).bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[est(x)][0]}${com(x)}${x.x ? ' (calculado por la dirección)' : ''}${x.u ? '<br>' + vta(x) : ''}${avisa(x)}<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${+x.lat},${+x.lng}">Abrir en Google Maps</a></div>`).join('')}`, { maxHeight: 240 });
+      mk.addTo(g).bindPopup(() => `${a.length > 1 ? `<b>${a.length} clientes en este punto</b><br>` : ''}${a.map(x => `<div style="margin-top:6px"><b>${esc(x.c)}</b><br>${esc(x.d)}<br>${esc(mayus(x.v))} · ${EST[est(x)][0]}${com(x)}${x.x ? ' (calculado por la dirección)' : ''}${x.u ? '<br>' + vta(x) : ''}${avisa(x)}${x.ft ? `<button type="button" class="fl" data-f="${esc(x.ft)}" aria-label="Ampliar la foto del local"><img alt="Foto del local"></button>` : ''}<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${+x.lat},${+x.lng}">Abrir en Google Maps</a></div>`).join('')}`, { maxHeight: a.some(x => x.ft) ? 400 : 240 });
     });
     const aj = z ? ver.filter(p => !FZ.s.has(p.z)).length : 0;
     $('n').textContent = fu ? `${ver.length} clientes con el punto fuera del distrito inscrito. Puede estar mal el punto o el distrito. Toca uno para ver el detalle.` : `${ver.length} en el mapa${aj ? ` (${aj} inscrito${aj > 1 ? 's' : ''} en otro distrito, pero su punto cae aquí)` : ''} · ${sin} sin ubicación todavía (no se pueden mostrar)`;
