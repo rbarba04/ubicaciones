@@ -4,16 +4,10 @@ const API = window.API_PRUEBA || 'https://script.google.com/macros/s/AKfycbwcphG
 const R = Rutas, V = new URLSearchParams(location.hash.slice(1)).get('v') || '', $ = i => document.getElementById(i), m = $('m');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const COL = ['#1f63c4', '#c65f00', '#1f7d4b', '#c23b2f', '#7b3fb5', '#007a8f', '#c2307f', '#6b5a00', '#5b6673', '#1c2430'];
-const COPIA = window.PRUEBA ? 'rd-pedidos-prueba' : 'rd-pedidos';
-// Versión de prueba (almacen-prueba.html): lee los datos reales pero ningún cambio sale del navegador.
-const PRUEBA = !!window.PRUEBA, ENSAYO = new Map();
-function ensayo(o) {
-  if (o.a === 'rutaDia' && ENSAYO.has(o.fecha)) return { ok: true, dia: JSON.parse(ENSAYO.get(o.fecha)) };
-  if (o.a === 'rutaGuardar') { const d = { f: o.fecha, e: o.estado || 'borrador', ver: (o.base || 0) + 1, act: hoyL() + ' ' + horaYa(), ...JSON.parse(JSON.stringify(o.dia)) }; Dia.todos(d).forEach((x, i) => { x.u = 'p' + i; }); ENSAYO.set(o.fecha, JSON.stringify(d)); return { ok: true, dia: d }; }
-  return ['rutasInicio', 'rutaDia', 'rutaPrevios', 'rutaBuscar', 'ubicar'].includes(o.a) ? null : { ok: false, error: 'Versión de prueba: esta acción no se guarda ni se envía.' };
-}
-async function api(o) {
-  if (PRUEBA) { const r = ensayo(o); if (r) return r; }
+const COPIA = window.Ensayo ? 'rd-pedidos-prueba' : 'rd-pedidos';
+const PRUEBA = !!window.Ensayo; // almacen-prueba.html: ver ensayo.js
+const api = o => PRUEBA ? Ensayo.atender(o, servicio) : servicio(o);
+async function servicio(o) {
   const ct = new AbortController(), t = setTimeout(() => ct.abort(), 90000);
   try { const r = await fetch(API, { method: 'POST', body: JSON.stringify({ ...o, v: V }), signal: ct.signal }); if (!r.ok) throw new Error('red'); return await r.json(); }
   catch (e) { return { ok: false, red: true, error: 'No hubo respuesta. Revisa tu internet y vuelve a intentar.' }; }
@@ -332,7 +326,7 @@ function paso4() {
   const pub = D.e !== 'borrador', ed = edita(), cel = c => (I.choferes.find(x => x.chofer === c.ch) || {}).h;
   const url = h => location.href.split('#')[0].replace(/[^\/]*$/, '') + 'chofer.html#h=' + h;
   $('z').innerHTML = `<div class="dosc"><section class="caja"><h2>1. Publica las rutas</h2><p class="sub">${pub ? 'Publicadas. Si cambias algo en Rutas, vuelve a publicar para que los choferes lo vean.' : 'Los choferes ven sus paradas en su enlace, con el mapa. Desde ese momento se puede marcar el avance.'}</p>${ed ? `<button class="btn pri" id="pu">${pub ? 'Volver a publicar' : 'Publicar para los choferes'}</button>` : ''}<div id="rp" aria-live="polite"></div>
-  ${pub && I.edita ? `<h3 style="margin-top:16px">Enlace de cada chofer</h3>${cams.filter(c => c.d.length).map(c => { const h = cel(c); return `<div class="botones" style="margin-top:8px"><b style="min-width:110px">${esc(c.ch)}</b>${h ? `<a class="btn mini wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Aquí ves tus entregas del ' + larga(F) + ': ' + url(h))}">WhatsApp</a><button class="btn mini" data-u="${esc(url(h))}">Copiar enlace</button>` : '<span class="chico">Se crea al publicar.</span>'}</div>`; }).join('')}` : ''}</section>
+  ${pub && I.edita ? `<h3 style="margin-top:16px">Enlace de cada chofer</h3>${cams.filter(c => c.d.length).map(c => { const h = cel(c); return `<div class="botones" style="margin-top:8px"><b style="min-width:110px">${esc(c.ch)}</b>${h ? `<a class="btn mini wa" target="_blank" rel="noopener" href="https://wa.me/${/^9\d{8}$/.test(c.cel) ? '51' + c.cel : ''}?text=${encodeURIComponent('Hola. Aquí ves tus entregas del ' + larga(F) + ': ' + url(h))}">WhatsApp</a><button class="btn mini" data-u="${esc(url(h))}">Copiar enlace</button>` : `<span class="chico">${PRUEBA ? 'En la prueba no se muestra.' : 'Se crea al publicar.'}</span>`}</div>`; }).join('')}` : ''}</section>
   <section class="caja"><h2>2. Hojas para la carga</h2><p class="sub">Una hoja por camión, con el orden de paradas, documentos y lo que se cobra.</p><div class="botones"><button class="btn" id="im">Imprimir hojas</button><button class="btn" id="xl">Descargar Excel</button></div></section></div>
   <section class="caja parte"><h2>3. Envía la programación al grupo</h2><p class="sub">Elige qué enviar, copia la imagen y el texto, y pégalos en el grupo de WhatsApp.</p><div id="pt"></div></section>${pub ? '<div class="botones"><button class="btn pri" id="sg">Siguiente: avance</button></div>' : ''}`;
   parte($('pt'), diaAct(), F, 'inicio'); $('im').onclick = imprimir; $('xl').onclick = () => excel(diaAct(), F); if ($('sg')) $('sg').onclick = () => irPaso(5);
@@ -342,7 +336,7 @@ function paso4() {
     e.target.disabled = true; e.target.textContent = 'Publicando…'; if (!await guardar('publicado')) { pinta(); return; }
     const cam = cams.filter(c => c.d.length).map(c => { const o = new Map(); c.d.forEach(d => { const k = Dia.claveR({ ...d, n: '' }) + d.w, y = o.get(k); if (y) y.docs += ', ' + d.n; else o.set(k, { cliente: d.c, dir: d.r, vend: d.v, docs: d.n, vuelta: Dia.VUELTAS[d.w || 1], status: d.a ? 'EN RUTA / REPROG' : 'EN RUTA' }); }); return { chofer: c.ch, celular: c.cel, placa: c.pl, auxiliar: c.aux, paradas: [...o.values()] }; });
     const r = await api({ a: 'despacho', fecha: F, camiones: cam }); if (r.ok) I.choferes = r.choferes; pinta();
-    if (r.ok) aviso('Publicado. Cada chofer ya puede ver sus paradas en su enlace.', 'bien'); else aviso('Las rutas se guardaron, pero los choferes todavía no las ven: ' + r.error, 'mal');
+    if (r.ok) aviso(PRUEBA ? 'Publicado solo en la prueba: a los choferes no les llegó nada.' : 'Publicado. Cada chofer ya puede ver sus paradas en su enlace.', 'bien'); else aviso('Las rutas se guardaron, pero los choferes todavía no las ven: ' + r.error, 'mal');
   };
 }
 
@@ -474,8 +468,8 @@ function verGuia() {
 }
 
 (async () => {
-  if (PRUEBA) { document.title = 'PRUEBA: Rutas de Despacho'; $('cab').insertAdjacentHTML('beforebegin', '<div class="aviso inf" style="margin-top:12px"><b>Versión de prueba.</b> Usa los pedidos reales, pero nada de lo que cambies aquí se guarda ni se envía. Al recargar, vuelve todo como estaba.</div>'); }
+  if (PRUEBA) { document.title = 'PRUEBA: Rutas de Despacho'; $('cab').insertAdjacentHTML('beforebegin', '<div class="aviso inf" style="margin-top:12px"><b>Entorno de prueba.</b> Usa los pedidos reales, pero nada llega a la página normal, a los choferes ni al histórico. Tus ensayos quedan en esta pestaña hasta que la cierres. <button class="btn mini" id="cero">Empezar de nuevo</button></div>'); $('cero').onclick = () => { if (confirm('¿Borrar tus ensayos y volver a los datos reales?')) { sucio = false; Ensayo.borrar(); location.reload(); } }; }
   if (!V) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso('Abre esta página con el enlace de despacho.', 'mal'); return; }
   const r = await api({ a: 'rutasInicio' }); if (!r.ok) { titulo('Rutas de Despacho'); $('pie').textContent = ''; aviso(r.error, 'mal'); return; }
-  I = r; const a = listos().filter(d => d.e === 'cerrado'); $('pie').textContent = a.length ? `${a.length} días archivados. Último: ${ddmm(a[a.length - 1].f)}.` : 'Aún no hay días archivados.'; if (!I.edita) $('pie').textContent += ' Solo consulta.'; nav(); verDia();
+  I = r; if (PRUEBA) Ensayo.dias().forEach(indice); const a = listos().filter(d => d.e === 'cerrado'); $('pie').textContent = a.length ? `${a.length} días archivados. Último: ${ddmm(a[a.length - 1].f)}.` : 'Aún no hay días archivados.'; if (!I.edita) $('pie').textContent += ' Solo consulta.'; nav(); verDia();
 })();
