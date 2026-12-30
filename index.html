@@ -17,6 +17,7 @@
 <script defer src="leaflet-maplibre-gl.js"></script>
 <script src="negocios.js?v=1"></script>
 <script src="fotos.js?v=1"></script>
+<script src="rutas.js?v=5"></script>
 <script defer src="fondo.js?v=4"></script>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#1c2430;--muted:#5b6673;--line:#e1e5ea;--rojo:#c23b2f;--ambar:#9a6500;--verde:#1f7d4b;--azul:#1f63c4}
@@ -280,13 +281,16 @@ function filas() {
 }
 window.onpopstate = () => { if (D && D.puntos) lista(); };
 
+/** Día de despacho del distrito del local según el cuadro de despacho. */
+function despacho(p) { const z = Rutas.N(p.dist), l = Rutas.diasDe(z === 'CERCADO DE LIMA' ? 'LIMA' : z, D.vendedor); return l.length ? l.map(i => Rutas.DIAS[i]).join(' o ') : 'por coordinar'; }
+
 function ficha(p, msg) {
   quitaMapa(); actual = p; scrollTo(0, 0);
   const tel = /^9\d{8}$/.test(p.tel) ? '51' + p.tel : '';
   const link = location.href.split('#')[0] + '#c=' + p.c;
   const wa = 'https://wa.me/' + tel + '?text=' + encodeURIComponent('Hola, para entregar bien su pedido necesitamos la ubicación de su local. Por favor abra este enlace cuando esté en el local y toque "Enviar mi ubicación": ' + link);
   m.innerHTML = `<button class="volver">‹ Volver a la lista</button><h1>${esc(p.cliente)}</h1><p class="sub">${esc(p.dir)}</p>
-  <div class="e ${p.estado}">${p.ap ? 'Aproximado' : TXT[p.estado]}${p.dia ? ' · Visita: ' + esc(p.dia) : ''}</div>
+  <div class="e ${p.estado}">${p.ap ? 'Aproximado' : TXT[p.estado]}</div><div class="e" style="font-size:16px">Despacho: <b>${despacho(p)}</b></div>
   ${msg ? `<div class="aviso mal">${esc(msg)}</div>` : ''}
   ${p.estado === 'falta' ? '' : mapa(p) + `<a class="btn" target="_blank" rel="noopener" href="${ir(p)}">Abrir en Google Maps</a>`}
   ${p.ap ? '<div class="aviso"><b>Punto aproximado.</b> ' + (p.az ? 'Solo marca la calle o la zona: puede estar a más de 1 km. Muévelo a la puerta o toma la ubicación en el local.' : 'Se calculó por la dirección y puede estar a varias cuadras o más lejos. Muévelo a la puerta donde se entrega.') + '</div><button class="btn pri" id="aj">Mover el pin a la puerta</button><button class="btn" id="si">Ya está en la puerta</button>' : p.estado === 'confirmar' ? '<div class="aviso">Este punto viene de datos anteriores. ¿Es la puerta donde se entrega?</div><button class="btn pri" id="si">Sí, es correcto</button>' : ''}
