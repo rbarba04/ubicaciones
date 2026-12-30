@@ -256,14 +256,14 @@ function aplicarCola() {
 function lista() {
   quitaMapa();
   actual = null;
-  const n = { falta: 0, confirmar: 0, listo: 0 }; D.puntos.forEach(p => n[p.estado]++);
-  const tot = D.puntos.length, cola = leer(COLA, []).length;
+  const n = { falta: 0, confirmar: 0, listo: 0 }; D.puntos.forEach(p => { if (!prov(p)) n[p.estado]++; });
+  const pr = D.puntos.filter(prov).length, tot = D.puntos.length - pr; if (tab === 'prov' && !pr || pr && !tot) tab = pr ? 'prov' : 'falta'; const cola = leer(COLA, []).length;
   m.innerHTML = `<h1>Ubicaciones de mis clientes</h1><p class="sub">${esc(D.vendedor)} · ${n.listo} de ${tot} listas<span id="act">${act}</span></p>
   <div class="barra"><i style="width:${tot ? n.listo / tot * 100 : 0}%"></i></div>
   ${cola ? `<div class="aviso">${cola} por enviar. Se enviarán solas cuando haya internet.</div>` : ''}
   ${msgLista ? `<div class="aviso mal">${esc(msgLista)}</div>` : ''}
   <input type="search" id="q" placeholder="Buscar cliente, calle o distrito" aria-label="Buscar cliente" value="${esc(q)}">
-  <div class="tabs">${['falta', 'confirmar', 'listo'].map(t => `<button data-t="${t}" aria-pressed="${t === tab}">${{ falta: 'Faltan', confirmar: 'Confirmar', listo: 'Listas' }[t]} (${n[t]})</button>`).join('')}</div>
+  <div class="tabs">${['falta', 'confirmar', 'listo'].map(t => `<button data-t="${t}" aria-pressed="${t === tab}">${{ falta: 'Faltan', confirmar: 'Confirmar', listo: 'Listas' }[t]} (${n[t]})</button>`).join('')}${pr ? `<button data-t="prov" aria-pressed="${tab === 'prov'}">Provincia (${pr})</button>` : ''}</div>
   <div id="l"></div>`;
   msgLista = '';
   m.querySelector('#q').oninput = e => { q = e.target.value; tope = 40; filas(); };
@@ -273,8 +273,9 @@ function lista() {
 function filas() {
   const w = norm(q).split(/\s+/).filter(Boolean), l = m.querySelector('#l');
   // Al buscar se mira en las tres pestañas.
-  const r = D.puntos.filter(p => w.length ? w.every(x => norm(p.cliente + ' ' + p.dir + ' ' + p.dist).includes(x)) : p.estado === tab);
-  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.az ? 'Aproximado, solo la zona: mover a la puerta' : p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' ? ' · Prioridad' : ''}${p.foto || p.ft ? ' · Con foto' : ''}</span></button>`).join('')
+  const r = D.puntos.filter(p => w.length ? w.every(x => norm(p.cliente + ' ' + p.dir + ' ' + p.dist).includes(x)) : tab === 'prov' ? prov(p) : !prov(p) && p.estado === tab);
+  if (tab === 'prov' && !w.length) r.sort((a, b) => (a.estado === 'listo') - (b.estado === 'listo'));
+  l.innerHTML = r.slice(0, tope).map(p => `<button class="p" data-id="${esc(p.id)}"><b>${esc(p.cliente)}</b><span>${esc(p.dir)}</span><span class="e ${p.estado}">${p.az ? 'Aproximado, solo la zona: mover a la puerta' : p.ap ? 'Aproximado: mover a la puerta' : TXT[p.estado]}${p.pri && p.estado !== 'listo' && !prov(p) ? ' · Prioridad' : ''}${p.foto || p.ft ? ' · Con foto' : ''}</span></button>`).join('')
     || `<div class="caja">${w.length ? 'No hay clientes con ese nombre o dirección.' : tab === 'listo' ? 'Aún no hay ubicaciones guardadas.' : 'No queda ninguno aquí.'}</div>`;
   if (r.length > tope) { l.insertAdjacentHTML('beforeend', `<button class="btn">Ver más (${r.length - tope})</button>`); l.lastChild.onclick = () => { tope += 40; filas(); }; }
   l.querySelectorAll('[data-id]').forEach(b => b.onclick = () => { history.pushState({ f: 1 }, ''); ficha(D.puntos.find(p => p.id === b.dataset.id)); });
@@ -282,7 +283,8 @@ function filas() {
 window.onpopstate = () => { if (D && D.puntos) lista(); };
 
 /** Día de despacho del distrito del local según el cuadro de despacho. */
-function despacho(p) { const z = Rutas.N(p.dist), l = Rutas.diasDe(z === 'CERCADO DE LIMA' ? 'LIMA' : z, D.vendedor); return l.length ? l.map(i => Rutas.DIAS[i]).join(' o ') : 'por coordinar'; }
+const prov = p => /·/.test(p.dist); // Provincia: el distrito trae el departamento, "TRUJILLO · LA LIBERTAD".
+function despacho(p) { if (prov(p)) return 'por agencia'; const z = Rutas.N(p.dist), l = Rutas.diasDe(z === 'CERCADO DE LIMA' ? 'LIMA' : z, D.vendedor); return l.length ? l.map(i => Rutas.DIAS[i]).join(' o ') : 'por coordinar'; }
 
 function ficha(p, msg) {
   quitaMapa(); actual = p; scrollTo(0, 0);
