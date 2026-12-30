@@ -58,7 +58,47 @@ function regla(hor, d) {
   const q = hor.filter(h => N(h.cliente) && t(h.cliente, c) && (!N(h.direccion) || t(h.direccion, r))).sort((a, b) => N(b.direccion).length - N(a.direccion).length);
   if (!q.length) return null;
   const v = k => { const h = q.find(x => String(x[k] || '').trim()); return h ? h[k] : ''; }, p = q.find(x => hora(x.desde) != null || hora(x.hasta) != null) || {};
-  return { desde: hora(p.desde), hasta: hora(p.hasta), c1: hora(p.corte_desde), c2: hora(p.corte_hasta), dias: N(v('dias')), espera: +v('espera') || 0, nota: q.map(x => x.nota).filter(String).join(' ') };
+  return { desde: hora(p.desde), hasta: hora(p.hasta), c1: hora(p.corte_desde), c2: hora(p.corte_hasta), dias: N(v('dias')), espera: +v('espera') || 0, nota: [...new Set(q.map(x => x.nota).filter(Boolean))].join(' ') };
+}
+const HCOL = { cliente: 'CLIENTE', suc: 'SUCURSAL|LOCAL', dias: 'DIAS QUE RECIBE', md: 'MANANA DESDE|DESDE', mh: 'MANANA HASTA', td: 'TARDE DESDE', th: 'TARDE HASTA|HASTA', cita: 'PIDE CITA', espera: 'ESPERA', doc: 'DOCUMENTOS', nota: 'NOTA|COMENTARIO', LUN: 'LUN', MAR: 'MAR', MIE: 'MIE', JUE: 'JUE', VIE: 'VIE', SAB: 'SAB' };
+/** Hora de una celda: fracción de día de Excel, 8, "8:30", "2:30 pm". null si está vacía, NaN si no se entiende. */
+function horaCelda(x) {
+  if (x == null || String(x).trim() === '') return null; let h;
+  if (typeof x === 'number') h = x < 1 ? Math.round(x * 1440) / 60 : Number.isInteger(x) ? x : NaN;
+  else { const m = /^(\d{1,2})(?:[:.](\d\d))?(?::00)?\s*([ap])?\.?\s*(?:m\.?)?$/i.exec(String(x).trim().replace(/\s/g, ' ')); if (!m || +(m[2] || 0) > 59) return NaN; h = +m[1] + (+m[2] || 0) / 60; if (m[3]) h = h % 12 + (/p/i.test(m[3]) ? 12 : 0); }
+  return h > 0 && h < 24 ? h : NaN;
+}
+/** Lee una hoja del formato de horarios (celdas sin formatear). null si no lo es; si no, reglas listas y filas por corregir. */
+function horariosDeHoja(F) {
+  const nom = c => { const x = N(c); return Object.keys(HCOL).find(k => HCOL[k].split('|').some(t => x === t || (t.length > 3 && x.startsWith(t + ' ')))); };
+  const i = F.findIndex(f => { const q = f.map(nom); return q.includes('cliente') && q.includes('md'); }); if (i < 0) return null;
+  const K = {}; F[i].forEach((c, j) => { const k = nom(c); if (k && !(k in K)) K[k] = j; }); const L = [], mal = [];
+  F.slice(i + 1).forEach((f, j) => {
+    const v = k => k in K && f[K[k]] != null ? String(f[K[k]]).trim() : '', fila = i + j + 2, c = v('cliente'), err = t => mal.push({ fila, c: c || 'Sin cliente', t }), D = R.DIAS, w = D.map(d => N(d).slice(0, 3));
+    if (!Object.keys(K).some(k => k !== 'cliente' && k !== 'suc' && v(k))) return; // sin horario: todavía no se llenó
+    if (!c) return err('falta el cliente');
+    const [md, mh, td, th] = ['md', 'mh', 'td', 'th'].map(k => k in K ? horaCelda(f[K[k]]) : null);
+    if ([md, mh, td, th].some(Number.isNaN)) return err('hay una hora que no se entiende; va como 8:00 o 14:30');
+    if ((md != null && mh != null && td == null && th != null) || (md != null && mh == null && td != null)) return err('completa las horas de mañana y tarde');
+    const o = [md, mh, td, th].filter(x => x != null); if (o.some((x, n) => n && x < o[n - 1]) || (o.length > 1 && o[0] === o[o.length - 1]) || (md != null && md === mh) || (td != null && td === th)) return err('las horas no van en orden');
+    let ds = D.filter((d, n) => v(w[n])); const t = N(v('dias')).replace(/ A DOMINGO/, ' A SABADO').replace(/^DOMINGO A /, 'LUNES A ').replace(/DOMINGO/, '').trim();
+    if (!ds.length && t && !/^TODOS/.test(t)) {
+      const ab = t.split(' ').map(x => x === 'A' ? 'A' : w.indexOf(x.slice(0, 3))).filter(x => x === 'A' || x >= 0), z = new Set(); ab.forEach((x, n) => { if (x !== 'A') z.add(x); else if (n && ab[n + 1] != null) for (let y = ab[n - 1]; y !== ab[n + 1]; y = (y + 1) % D.length) z.add(y); });
+      if (!z.size || /(^| )(NO|MENOS|EXCEPTO|SALVO)( |$)/.test(t)) return err('no se entienden los días'); ds = D.filter((d, n) => z.has(n));
+    }
+    const e = v('espera'); if (e && !/^\d{1,3}$/.test(e)) return err('la espera va en minutos, solo el número');
+    const p = x => x && (/[.!?]$/.test(x) ? x : x + '.'), nota = [/^S/i.test(v('cita')) && 'Pide cita.', v('doc') && p(/^llevar/i.test(v('doc')) ? v('doc') : 'Llevar ' + v('doc')), p(v('nota'))].filter(Boolean).join(' '); if (nota.length > 200) return err('acorta la nota y los documentos');
+    const corto = (x, n) => { x = x.replace(/(,\s*LIMA){1,2}\s*$/i, ''); return x.length <= n ? x : x.slice(0, n + 1).replace(/[^A-Za-z0-9ÁÉÍÓÚÑÜáéíóúñü]+[A-Za-z0-9ÁÉÍÓÚÑÜáéíóúñü]*$/, ''); }, g = h => h == null ? '' : hhmm(h); // el servicio guarda hasta 80 letras: cortar entre palabras
+    L.push({ cliente: corto(c, 80), direccion: /^TOD[AO]S/.test(N(v('suc'))) ? '' : corto(v('suc'), 80), dias: ds.length === D.length ? '' : ds.join(' '), desde: g(md != null ? md : td), hasta: g(th != null ? th : td != null ? null : mh), corte_desde: td != null && mh != null ? g(mh) : '', corte_hasta: td != null && mh != null ? g(td) : '', espera: e === '0' ? '' : e, nota });
+  });
+  return { L, mal };
+}
+/** Suma reglas nuevas a las que hay: la del mismo cliente y local se reemplaza, el resto queda. */
+function juntarHorarios(A, B) {
+  const den = (x, y) => { const q = N(y).split(' '); return N(x).split(' ').every(w => q.includes(w)); }, igual = (x, y) => N(x.direccion) === N(y.direccion) && (den(x.cliente, y.cliente) || den(y.cliente, x.cliente)), txt = h => ['dias', 'desde', 'hasta', 'corte_desde', 'corte_hasta', 'espera', 'nota'].map(k => N(h[k])).join('|');
+  const L = A.slice(), n = { nuevos: 0, cambian: 0, iguales: 0 };
+  B.forEach(b => { const i = L.findIndex(a => igual(a, b)); if (i < 0) { L.push(b); n.nuevos++; } else { txt(L[i]) === txt(b) ? n.iguales++ : n.cambian++; L[i] = b; } });
+  return { L, ...n };
 }
 const SALIDA = 7.5, VEL = 18, ENTREGA = .5, EXTRA = .25;
 /** Prepara cada parada con su horario y su tiempo de atención. */
@@ -209,6 +249,6 @@ function lienzo(bloques, sello) {
   return c;
 }
 
-const api = { EST, MOTIVOS, estadoDe, diaDeHoja, todos, clave, claveR, arrastre, juntar, docSistema, hora, hhmm, regla, conHorario, simular, costo, ordenar, proponer, alternativas, alinear, distintas, separadas, etiqueta, corta, cuenta, texto, lienzo, VUELTAS };
+const api = { EST, MOTIVOS, estadoDe, diaDeHoja, todos, clave, claveR, arrastre, juntar, docSistema, hora, hhmm, regla, horariosDeHoja, juntarHorarios, conHorario, simular, costo, ordenar, proponer, alternativas, alinear, distintas, separadas, etiqueta, corta, cuenta, texto, lienzo, VUELTAS };
 if (typeof module !== 'undefined') module.exports = api; else G.Dia = api;
 })(this);

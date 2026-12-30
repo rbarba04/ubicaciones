@@ -449,12 +449,24 @@ const HC = [['cliente', 'Cliente'], ['direccion', 'Local (palabras de la direcci
 function verHor() {
   titulo('Horarios de clientes'); const ed = I.edita, H = I.hor;
   m.innerHTML = `<div class="aviso inf">Estos horarios ordenan las paradas y avisan cuando un camión llegaría tarde. Vale para todo cliente cuyo nombre contenga lo escrito; con el local vacío, para todos sus locales.</div>
+  ${ed ? `<section class="caja"><h2>Subir desde Excel</h2><p class="sub">Usa el formato "Horarios de clientes". Se suman a los que ya están; si el cliente y el local se repiten, vale lo del Excel.</p><label class="btn">Subir Excel de horarios<input type="file" id="hf" accept=".xlsx,.xlsm" hidden></label><div id="hr" aria-live="polite"></div></section>` : ''}
   <section class="caja"><div class="tw"><table style="min-width:1150px"><thead><tr>${HC.map(h => `<th>${h[1]}</th>`).join('')}${ed ? '<th></th>' : ''}</tr></thead><tbody id="hb"></tbody></table></div>${ed ? '<div class="botones"><button class="btn" id="hn">Agregar horario</button><button class="btn pri" id="hg">Guardar horarios</button><span id="hs" class="chico" aria-live="polite"></span></div>' : ''}</section>`;
   const fl = h => `<tr>${HC.map(([k, t]) => ed ? `<td style="padding:5px"><input type="text" data-k="${k}" aria-label="${t}" value="${esc(h[k])}" style="min-width:${{ cliente: 170, direccion: 170, dias: 130, nota: 240 }[k] || 72}px"></td>` : `<td>${esc(h[k])}</td>`).join('')}${ed ? '<td style="padding:5px"><button class="btn mini" data-b>Quitar</button></td>' : ''}</tr>`;
   $('hb').innerHTML = H.map(fl).join(''); if (!ed) return; $('hb').onclick = e => { if (e.target.closest('[data-b]')) e.target.closest('tr').remove(); };
   $('hn').onclick = () => { $('hb').insertAdjacentHTML('afterbegin', fl({})); $('hb').querySelector('input').focus(); };
+  const leer = () => [...$('hb').rows].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, i.value.trim()]))).filter(h => h.cliente);
+  $('hf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; const di = (t, c = '') => { $('hr').innerHTML = `<div class="aviso ${c}" style="margin-top:12px">${t}</div>`; }; di('Leyendo…');
+    try {
+      await lib(); const w = XLSX.read(await f.arrayBuffer()), H = w.SheetNames.map(n => Dia.horariosDeHoja(XLSX.utils.sheet_to_json(w.Sheets[n], { header: 1, raw: true, defval: '', blankrows: true }))).filter(Boolean);
+      if (!H.length) return di('Este archivo no tiene el formato de horarios.', 'mal');
+      const B = H.flatMap(h => h.L), M = H.flatMap(h => h.mal), r = Dia.juntarHorarios(leer(), B); if (r.L.length > 500) return di('Son demasiados horarios: el máximo es 500.', 'mal');
+      $('hb').innerHTML = r.L.map(fl).join(''); $('hs').textContent = r.nuevos + r.cambian ? 'Falta guardar.' : '';
+      di(`${B.length ? `<b>${nn(r.nuevos, 'horario nuevo', 'horarios nuevos')}, ${nn(r.cambian, 'cambia', 'cambian')} y ${nn(r.iguales, 'sigue igual', 'siguen iguales')}.</b>${r.nuevos + r.cambian ? ' Revisa la tabla y toca "Guardar horarios".' : ''}` : 'No hay ninguna fila con horario para agregar.'}${M.length ? `<br><b>${nn(M.length, 'fila no se agregó', 'filas no se agregaron')}:</b><br>${M.slice(0, 15).map(x => `Fila ${x.fila}, ${esc(x.c)}: ${esc(x.t)}.`).join('<br>')}${M.length > 15 ? '<br>…' : ''}` : ''}`, M.length ? 'mal' : 'inf');
+    } catch (x) { di('No se pudo leer el archivo. Ciérralo en Excel y vuelve a intentarlo.', 'mal'); } finally { e.target.value = ''; }
+  };
   $('hg').onclick = async e => {
-    const L = [...$('hb').rows].map(r => Object.fromEntries([...r.querySelectorAll('input')].map(i => [i.dataset.k, i.value.trim()]))).filter(h => h.cliente), mal = L.find(h => ['desde', 'hasta', 'corte_desde', 'corte_hasta'].some(k => h[k] && (!/^\d{1,2}(:[0-5]\d)?$/.test(h[k]) || Dia.hora(h[k]) >= 24)) || h.espera && !/^\d{1,3}$/.test(h.espera));
+    const L = leer(), mal = L.find(h => ['desde', 'hasta', 'corte_desde', 'corte_hasta'].some(k => h[k] && (!/^\d{1,2}(:[0-5]\d)?$/.test(h[k]) || Dia.hora(h[k]) >= 24)) || h.espera && !/^\d{1,3}$/.test(h.espera));
     if (mal) { $('hs').textContent = `Revisa ${mal.cliente}: las horas van como 8:00 o 14:30.`; return; } e.target.disabled = true; $('hs').textContent = 'Guardando…'; const r = await api({ a: 'horariosGuardar', filas: L }); e.target.disabled = false; if (r.ok) I.hor = L; $('hs').textContent = r.ok ? 'Guardado.' : r.error;
   };
 }
