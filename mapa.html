@@ -22,7 +22,7 @@
 <script src="distritos.js?v=6"></script>
 <script src="pantalla.js?v=3"></script>
 <script src="excel.js?v=1"></script>
-<script src="rutas.js?v=7"></script>
+<script src="rutas.js?v=8"></script>
 <style>
 main{max-width:none;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
 .fil{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}
@@ -106,9 +106,9 @@ const mayus = s => s.toLowerCase().replace(/(^|\s)\S/g, x => x.toUpperCase());
   let camp = 'sin'; let reg = 'lima'; const enR = p => reg === 'todos' || p.pv === (reg === 'prov'), enC = p => enR(p) && (camp === 'todos' || p.na === (camp === 'solo')); const llave = s => norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
   // Día de despacho: el distrito del local contra el cuadro de despacho (el mismo de Armar rutas).
   const CD = [['Lunes', '#1769e0'], ['Martes', '#e8590c'], ['Miércoles', '#2b8a3e'], ['Jueves', '#9c27b0'], ['Viernes', '#d6132f'], ['Sábado', '#f0b400'], ['Dos días', '#1c2430'], ['Sin día en el cuadro', '#8a94a0'], ['Por agencia', '#0b7285']];
-  const zd = z => { const x = Rutas.N(z); return x === 'CERCADO DE LIMA' ? 'LIMA' : x; }, dDe = (z, v) => Rutas.diasDe(zd(z), v), dTx = l => l.length ? l.map(i => CD[i][0].toLowerCase()).join(' o ') : 'sin día en el cuadro', dp = p => p.ag ? 'por agencia' : dTx(p.dp), dK = p => p.ag ? 8 : p.dp.length > 1 ? 6 : p.dp.length ? p.dp[0] : 7;
+  const zd = z => { const x = Rutas.N(z); return x === 'CERCADO DE LIMA' ? 'LIMA' : x; }, dDe = (z, v) => Rutas.diasDe(zd(z), v), dTx = l => l.length ? l.map(i => CD[i][0].toLowerCase()).join(' o ') : 'sin día en el cuadro', dp = p => p.ag ? 'por agencia' : dTx(p.dp) + (p.ca ? ', en carro aparte' : ''), dK = p => p.ag ? 8 : p.dp.length > 1 ? 6 : p.dp.length ? p.dp[0] : 7;
   const desp = p => { const x = $('j').value; return !x || (x === '8' ? p.ag : x === '7' ? !p.ag && !p.dp.length : p.dp.includes(+x)); };
-  const arma = () => { P.forEach(p => { p.pv = /·/.test(p.z); p.ag = p.pv || Rutas.agencia(p.z); p.dp = p.pv ? [] : dDe(p.z, p.v); }); P.forEach(p => { p.na = !!p.na; }); P.forEach(p => { p.k = llave(p.c); p.t = norm(p.c + ' ' + p.d); p.ls = String(p.l || '').split(' | '); p.o = { s: p.s, u: p.u, m: p.m }; p.pl = Object.fromEntries(String(p.pl || '').split('|').filter(Boolean).map(t => { const x = t.split(';'); return [x[0], { s: +x[1], u: x[2], m: x[2] ? +x[3] : null }]; })); }); }; arma();
+  const arma = () => { P.forEach(p => { p.pv = /·/.test(p.z); p.ag = p.pv || Rutas.agencia(p.z); p.ca = Rutas.carroAparte(p.c, p.d); p.dp = p.ca ? [4] : p.pv ? [] : dDe(p.z, p.v); }); P.forEach(p => { p.na = !!p.na; }); P.forEach(p => { p.k = llave(p.c); p.t = norm(p.c + ' ' + p.d); p.ls = String(p.l || '').split(' | '); p.o = { s: p.s, u: p.u, m: p.m }; p.pl = Object.fromEntries(String(p.pl || '').split('|').filter(Boolean).map(t => { const x = t.split(';'); return [x[0], { s: +x[1], u: x[2], m: x[2] ? +x[3] : null }]; })); }); }; arma();
   const calcula = () => P.forEach(p => { Object.assign(p, lin && p.pl[lin] || p.o); const f = Date.parse(String(p.u).replace(/\//g, '-')); p.dd = f ? Math.max(0, Math.floor((hoy - f) / 864e5)) : 999; p.r = p.dd <= 30 ? 'a' : p.dd <= 60 ? 'b' : p.dd <= 90 ? 'c' : 'd'; });
   calcula();
   const vta = p => p.u ? `Última compra: ${p.u.slice(8, 10)}/${p.u.slice(5, 7)}/${p.u.slice(0, 4)} (hace ${p.dd} día${p.dd === 1 ? '' : 's'})${p.m != null ? `: <b>${sol(p.m)}</b>` : ''}${hayS ? `<br>Compra total de 12 meses${lin ? ' (' + LIN[lin] + ')' : ''}: <b>${sol(p.s)}</b>` : ''}` : '';
