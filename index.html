@@ -17,7 +17,7 @@
 <script defer src="leaflet-maplibre-gl.js"></script>
 <script src="negocios.js?v=1"></script>
 <script src="fotos.js?v=1"></script>
-<script src="rutas.js?v=5"></script>
+<script src="rutas.js?v=7"></script>
 <script defer src="fondo.js?v=4"></script>
 <style>
 :root{--bg:#f4f5f7;--card:#fff;--ink:#1c2430;--muted:#5b6673;--line:#e1e5ea;--rojo:#c23b2f;--ambar:#9a6500;--verde:#1f7d4b;--azul:#1f63c4}
@@ -284,7 +284,7 @@ window.onpopstate = () => { if (D && D.puntos) lista(); };
 
 /** Día de despacho del distrito del local según el cuadro de despacho. */
 const prov = p => /·/.test(p.dist); // Provincia: el distrito trae el departamento, "TRUJILLO · LA LIBERTAD".
-function despacho(p) { if (prov(p)) return 'por agencia'; const z = Rutas.N(p.dist), l = Rutas.diasDe(z === 'CERCADO DE LIMA' ? 'LIMA' : z, D.vendedor); return l.length ? l.map(i => Rutas.DIAS[i]).join(' o ') : 'por coordinar'; }
+function despacho(p) { if (prov(p) || Rutas.agencia(p.dist)) return 'por agencia'; const z = Rutas.N(p.dist), l = Rutas.diasDe(z === 'CERCADO DE LIMA' ? 'LIMA' : z, D.vendedor); return l.length ? l.map(i => Rutas.DIAS[i]).join(' o ') : 'por coordinar'; }
 
 function ficha(p, msg) {
   quitaMapa(); actual = p; scrollTo(0, 0);

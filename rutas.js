@@ -63,6 +63,8 @@ const VEND_AMBOS = /^RAFAEL .*RAMIREZ/;
 const ALIAS = { 'CERCADO DE LIMA': 'LIMA', 'LURIGANCHO CHOSICA': 'LURIGANCHO', CHOSICA: 'LURIGANCHO', SURCO: 'SANTIAGO DE SURCO', MAGDALENA: 'MAGDALENA DEL MAR' };
 // Distritos que no figuran en el cuadro: van con el vecino.
 const VECINO = { BELLAVISTA: 'CALLAO', 'LA PERLA': 'CALLAO', 'LA PUNTA': 'CALLAO', 'CARMEN DE LA LEGUA REYNOSO': 'CALLAO', 'MI PERU': 'VENTANILLA', 'SANTA ROSA': 'VENTANILLA', ANCON: 'VENTANILLA', 'PUNTA HERMOSA': 'LURIN', 'PUNTA NEGRA': 'LURIN', 'SAN BARTOLO': 'LURIN', CIENEGUILLA: 'PACHACAMAC', CHACLACAYO: 'LURIGANCHO' };
+// Departamento de Lima, pero se despachan por agencia como las provincias.
+const agencia = dist => ['HUACHO', 'HUALMAY', 'BARRANCA', 'SAN VICENTE DE CANETE'].includes(N(dist));
 const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
 const distrito = dir => { const x = N(dir.split(/ ?- /).pop().split(',')[0]); return ALIAS[x] || x; };
 /** Días (0 = lunes) en que toca ese distrito para ese vendedor; el otro color solo si el suyo no lo tiene. */
@@ -158,6 +160,6 @@ function armar(paradas, topes) {
 }
 const desvio = (R, s) => km(R) - km(R.filter(x => x !== s));
 
-const api = { T, N, esProv, leerHoja, fechaHoja, leerSistema, distrito, diasDe, diaSemana, DIAS, ALMACEN, agrupar, ordenar, insertar, armar, desvio, km, dist };
+const api = { T, N, esProv, leerHoja, fechaHoja, leerSistema, distrito, diasDe, agencia, diaSemana, DIAS, ALMACEN, agrupar, ordenar, insertar, armar, desvio, km, dist };
 if (typeof module !== 'undefined') module.exports = api; else G.Rutas = api;
 })(this);
